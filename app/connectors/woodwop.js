@@ -182,13 +182,14 @@
           const rk = String(o.RK || 'NOWRK').toUpperCase(), s = (/^(WRKL|WRK|1)$/.test(rk) ? 1 : /^(WRKR|2)$/.test(rk) ? -1 : 0) * (F.det2(M) < 0 ? -1 : 1);
           const u = [(e[0] - a[0]) / l, (e[1] - a[1]) / l], n = [-u[1], u[0]], lo = s * nb / 2 - nb / 2, hi = s * nb / 2 + nb / 2;
           const z = o.Z_ !== undefined && o.Z_ !== '' ? ev(o.Z_) : T - ev(o.TI);
-          op.geo.push({ k: 'area', z, dia: nb, poly: [[a[0] + n[0] * lo, a[1] + n[1] * lo], [e[0] + n[0] * lo, e[1] + n[1] * lo], [e[0] + n[0] * hi, e[1] + n[1] * hi], [a[0] + n[0] * hi, a[1] + n[1] * hi]] });
+          op.geo.push({ k: 'area', z, dia: nb, slot: true, score: ev(o.TV, 0), poly: [[a[0] + n[0] * lo, a[1] + n[1] * lo], [e[0] + n[0] * lo, e[1] + n[1] * lo], [e[0] + n[0] * hi, e[1] + n[1] * hi], [a[0] + n[0] * hi, a[1] + n[1] * hi]] });
           op.info = 'largeur ' + nb + ', prof. ' + Math.round((T - z) * 100) / 100;
         } else if (b.id === 112) {
           op.kind = 'poche';
           const M = frame(o.KO); if (!F.flat(M)) throw new Error('poche dans un plan incliné');
           const poly = CNC.roundRect(ev(o.XA), ev(o.YA), ev(o.LA), ev(o.BR), ev(o.RD, 0), ev(o.WI, 0)).map(p => F.pt(M, [p[0], p[1], 0]));
-          op.geo.push({ k: 'area', z: ev(o.ZA, T) - ev(o.TI), poly });
+          const xa = ev(o.XA), ya = ev(o.YA), w = ev(o.WI, 0) * RAD, cw = Math.cos(w), sw = Math.sin(w);
+          op.geo.push({ k: 'area', z: ev(o.ZA, T) - ev(o.TI), poly, pocket: { l: ev(o.LA), b: ev(o.BR), rd: ev(o.RD, 0), depth: T - (ev(o.ZA, T) - ev(o.TI)), zt: ev(o.ZT, 0), xy: ev(o.XY, 80), ccw: Math.round(ev(o.DS, 1)) === 1, map: (x, y) => F.pt(M, [xa + x * cw - y * sw, ya + x * sw + y * cw, 0]) } });
           op.info = ev(o.LA) + ' × ' + ev(o.BR) + ', prof. ' + ev(o.TI);
         } else {
           op.unsupported = true;

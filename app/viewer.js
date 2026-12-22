@@ -112,11 +112,11 @@
       }
       // Géométrie d'enlèvement : les mouvements du dessus puis ceux du dessous
       const big = build.moves.length > 4000, v = [[], []]; this.rng = [[], []];
-      build.moves.forEach((m, i) => { for (let f = 0; f < 2; f++) this.rng[f].push(v[f].length / 4); if (m.k !== 'cyl') this.tris(v[m.face === 'bottom' ? 1 : 0], m, 1, big ? 14 : 48); });
+      build.moves.forEach((m, i) => { for (let f = 0; f < 2; f++) this.rng[f].push(v[f].length / 4); if (m.k !== 'cyl' && m.k !== 'move') this.tris(v[m.face === 'bottom' ? 1 : 0], m, 1, big ? 14 : 48); });
       for (let f = 0; f < 2; f++) this.rng[f].push(v[f].length / 4);
       const n0 = v[0].length, all = new Float32Array(n0 + v[1].length); all.set(v[0]); all.set(v[1], n0); this.base1 = n0 / 4; this.put(this.gH, all, 4);
       const w = []; this.wr = []; build.moves.forEach(m => { this.wr.push(w.length / 8); this.solid(w, m, 1, big ? 14 : 48); }); this.wr.push(w.length / 8); this.put(this.gF, w, 8);
-      const ln = []; build.moves.forEach(m => { if (m.k === 'area') { const p = m.poly; for (let i = 0; i < p.length; i++) { const q = p[(i + 1) % p.length]; ln.push(p[i][0], p[i][1], m.b[2], m.op, q[0], q[1], m.b[2], m.op); } } else if (!m.lead) ln.push(...m.a, m.op, ...m.b, m.op); });
+      const ln = []; build.moves.forEach(m => { if (m.k === 'area' || m.k === 'slot') { const p = m.poly; for (let i = 0; i < p.length; i++) { const q = p[(i + 1) % p.length]; ln.push(p[i][0], p[i][1], m.b[2], m.op, q[0], q[1], m.b[2], m.op); } } else if (!m.lead && m.k !== 'drop') ln.push(...m.a, m.op, ...m.b, m.op); });
       this.put(this.gL, ln, 4);
       const l = Math.max(30, Math.min(W, H) * .16), ax = []; for (let i = 0; i < 3; i++) { const e = [S.x0 * 0, 0, 0]; e[i] = l * (i === 2 ? .8 : 1); ax.push(0, 0, 0, i, ...e, i); } this.axLen = l; this.put(this.gA, ax, 4);
       const rows = Math.max(1, Math.ceil(job.ops.length / 1024)), kd = new Uint8Array(4096 * rows); job.ops.forEach((o, i) => { const c = this.colors.kinds[Math.max(0, KINDS.indexOf(o.kind))]; for (let q = 0; q < 3; q++) kd[i * 4 + q] = c[q] * 255; });
@@ -124,9 +124,13 @@
       this.done = 0; this.clear(); this.time = keep ? Math.min(this.time, build.total) : build.total; this.carve(); if (!keep) this.view('iso'); else this.draw();
     }
     nearest() { const gl = this.gl; for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.NEAREST); }
+    part(m, f) {                                          // rainure : portion déjà sciée
+      if (m.k !== 'slot') return m.poly; const [a, b, c, d] = m.poly, L = (p, q) => [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f]; return [a, L(a, b), L(d, c), d];
+    }
     tris(o, m, f, N) {                                    // f = fraction exécutée du mouvement
+      if (m.k === 'drop') { if (f >= .5) for (const [a, b, c, d] of m.rects) for (const [x, y] of [[a, b], [c, b], [c, d], [a, b], [c, d], [a, d]]) o.push(x, y, -1, m.op); return; }
       const id = m.op, z = m.a[2] + (m.b[2] - m.a[2]) * f;
-      if (m.k === 'area') { const p = m.poly; for (let i = 0; i < p.length; i++) { const q = p[(i + 1) % p.length]; o.push(m.b[0], m.b[1], z, id, p[i][0], p[i][1], z, id, q[0], q[1], z, id); } return; }
+      if (m.k === 'area' || m.k === 'slot') { const p = this.part(m, f); for (let i = 0; i < p.length; i++) { const q = p[(i + 1) % p.length]; o.push((p[0][0] + p[p.length >> 1][0]) / 2, (p[0][1] + p[p.length >> 1][1]) / 2, z, id, p[i][0], p[i][1], z, id, q[0], q[1], z, id); } return; }
       const a = m.a, b = [a[0] + (m.b[0] - a[0]) * f, a[1] + (m.b[1] - a[1]) * f, z], r = m.r, dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy);
       const R = r / Math.cos(Math.PI / N) * .5 + r * .5;
       for (let i = 0; i < N; i++) { const p = i * 2 * Math.PI / N, q = (i + 1) * 2 * Math.PI / N; o.push(b[0], b[1], z, id, b[0] + R * Math.cos(p), b[1] + R * Math.sin(p), z, id, b[0] + R * Math.cos(q), b[1] + R * Math.sin(q), z, id); }
@@ -134,6 +138,7 @@
     }
     solid(o, m, f, N) {                                   // fonds et parois visibles d'un mouvement
       const id = m.op, S = this.job.stock, up = m.face !== 'bottom', nz = up ? 1 : -1, e = up ? S.t : 0, v = (x, y, z, a, b, c, k) => o.push(x, y, z, id, a, b, c, k);
+      if (m.k === 'move' || m.k === 'drop') return;
       if (m.k === 'cyl') {                                // perçage de chant : bouche du trou
         const u = m.u, q = Math.abs(u[2]) > .9 ? [1, 0, 0] : [0, 0, 1]; let r = [u[1] * q[2] - u[2] * q[1], u[2] * q[0] - u[0] * q[2], u[0] * q[1] - u[1] * q[0]]; const l = Math.hypot(...r); r = r.map(c => c / l);
         const s = [u[1] * r[2] - u[2] * r[1], u[2] * r[0] - u[0] * r[2], u[0] * r[1] - u[1] * r[0]], c = m.a.map((k, i) => k - u[i] * .12), P = a => c.map((k, i) => k + m.r * (Math.cos(a) * r[i] + Math.sin(a) * s[i]));
@@ -142,7 +147,7 @@
       const t = []; this.tris(t, m, f, N); for (let i = 0; i < t.length; i += 4) v(t[i], t[i + 1], t[i + 2], 0, 0, nz, 1);
       const wall = (x1, y1, z1, x2, y2, z2, a, b) => { v(x1, y1, z1, a, b, 0, 2); v(x2, y2, z2, a, b, 0, 2); v(x1, y1, e, a, b, 0, 2); v(x1, y1, e, a, b, 0, 2); v(x2, y2, z2, a, b, 0, 2); v(x2, y2, e, a, b, 0, 2); };
       const z = m.a[2] + (m.b[2] - m.a[2]) * f;           // normales tournées vers le vide
-      if (m.k === 'area') { const p = m.poly; let ar = 0; p.forEach((c, i) => { const q = p[(i + 1) % p.length]; ar += c[0] * q[1] - q[0] * c[1]; }); const g = ar > 0 ? 1 : -1; p.forEach((c, i) => { const q = p[(i + 1) % p.length], l = Math.hypot(q[0] - c[0], q[1] - c[1]); if (l > 1e-6) wall(c[0], c[1], z, q[0], q[1], z, -g * (q[1] - c[1]) / l, g * (q[0] - c[0]) / l); }); return; }
+      if (m.k === 'area' || m.k === 'slot') { const p = this.part(m, f); let ar = 0; p.forEach((c, i) => { const q = p[(i + 1) % p.length]; ar += c[0] * q[1] - q[0] * c[1]; }); const g = ar > 0 ? 1 : -1; p.forEach((c, i) => { const q = p[(i + 1) % p.length], l = Math.hypot(q[0] - c[0], q[1] - c[1]); if (l > 1e-6) wall(c[0], c[1], z, q[0], q[1], z, -g * (q[1] - c[1]) / l, g * (q[0] - c[0]) / l); }); return; }
       const a = m.a, bx = a[0] + (m.b[0] - a[0]) * f, by = a[1] + (m.b[1] - a[1]) * f, r = m.r, dx = bx - a[0], dy = by - a[1], l = Math.hypot(dx, dy);
       for (let i = 0; i < N; i++) { const p = i * 2 * Math.PI / N, q = (i + 1) * 2 * Math.PI / N, h = (p + q) / 2; wall(bx + r * Math.cos(p), by + r * Math.sin(p), z, bx + r * Math.cos(q), by + r * Math.sin(q), z, -Math.cos(h), -Math.sin(h)); }
       if (l > 1e-6) { const nx = -dy / l, ny = dx / l; for (const g of [1, -1]) wall(a[0] + g * nx * r, a[1] + g * ny * r, a[2], bx + g * nx * r, by + g * ny * r, z, -g * nx, -g * ny); }
@@ -161,7 +166,7 @@
       if (n < this.done || this.partial !== undefined && this.partial > this.time) { this.clear(); this.done = 0; }
       gl.useProgram(this.pH.p); gl.uniform4f(this.pH.u.uS, S.x0, S.y0, S.x1 - S.x0, S.y1 - S.y0); gl.uniform1f(this.pH.u.uT, S.t); gl.viewport(0, 0, this.maps.w, this.maps.h); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LESS); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
       const cur = M[n], part = [[], []]; let tip = null; this.partial = undefined;
-      if (cur && this.time > cur.t0) { const f = (this.time - cur.t0) / cur.dur; this.partial = this.time; if (cur.k !== 'cyl') this.tris(part[cur.face === 'bottom' ? 1 : 0], cur, f, 32); tip = { m: cur, f }; }
+      if (cur && this.time > cur.t0) { const f = (this.time - cur.t0) / cur.dur; this.partial = this.time; if (cur.k !== 'cyl' && cur.k !== 'move') this.tris(part[cur.face === 'bottom' ? 1 : 0], cur, f, 32); tip = { m: cur, f }; }
       this.tip = tip;
       for (let f = 0; f < 2; f++) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.maps.f[f]); gl.uniform1f(this.pH.u.uF, f);
@@ -201,11 +206,25 @@
       gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.useProgram(this.pL.p); gl.uniformMatrix4fv(this.pL.u.uVP, false, m.VP); gl.uniform3fv(this.pL.u.uE, m.e);
       if (this.paths && this.gL.n) { gl.uniform1f(this.pL.u.uB, .2); gl.uniform1f(this.pL.u.uSel, this.sel); gl.uniform1f(this.pL.u.uAl, .75); gl.uniform3fv(this.pL.u.uC, C.line); gl.uniform3fv(this.pL.u.uC2, C.acc); gl.bindVertexArray(this.gL.v); gl.drawArrays(gl.LINES, 0, this.gL.n); gl.uniform1f(this.pL.u.uAl, .16); gl.depthMask(false); gl.depthFunc(gl.GREATER); gl.drawArrays(gl.LINES, 0, this.gL.n); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); }
       gl.disable(gl.DEPTH_TEST); gl.uniform1f(this.pL.u.uB, 0); gl.uniform1f(this.pL.u.uSel, -1); gl.uniform1f(this.pL.u.uAl, 1); gl.bindVertexArray(this.gA.v); [[.85, .12, .1], [.05, .55, .2], [.05, .3, .9]].forEach((c, i) => { gl.uniform3fv(this.pL.u.uC, c); gl.drawArrays(gl.LINES, i * 2, 2); });
-      if (this.tip) {
-        const t = this.tip, q = t.m, p = q.a.map((v, i) => v + (q.b[i] - v) * t.f), W = q.k === 'cyl' ? q.u.map(v => -v) : [0, 0, q.face === 'bottom' ? -1 : 1], A = Math.abs(W[2]) > .9 ? [1, 0, 0] : [0, 0, 1], V = [W[1] * A[2] - W[2] * A[1], W[2] * A[0] - W[0] * A[2], W[0] * A[1] - W[1] * A[0]], l = Math.hypot(...V), Q = V.map(v => v / l), R = [Q[1] * W[2] - Q[2] * W[1], Q[2] * W[0] - Q[0] * W[2], Q[0] * W[1] - Q[1] * W[0]];
-        gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(gl.CCW); gl.disable(gl.CULL_FACE); gl.useProgram(this.pT.p); gl.uniformMatrix4fv(this.pT.u.uVP, false, m.VP); gl.uniform3fv(this.pT.u.uP, p); gl.uniform3fv(this.pT.u.uU, R); gl.uniform3fv(this.pT.u.uV, Q); gl.uniform3fv(this.pT.u.uW, W); gl.uniform2f(this.pT.u.uD, q.r, Math.max(45, S.t * 2 + 20)); gl.uniform3fv(this.pT.u.uC, C.tool); gl.bindVertexArray(this.gT.v); gl.drawArrays(gl.TRIANGLES, 0, this.gT.n);
-      }
+      if (this.tip && this.tip.m.k !== 'drop') this.drawTool(gl, m.VP);
       gl.bindVertexArray(null); this.onChange(this);
+    }
+    /* Outil en cours : mèche, tête à charnière, fraise ou lame, au diamètre réel. Longueurs et porte-outil sont indicatifs. */
+    drawTool(gl, VP) {
+      const t = this.tip, q = t.m, T = this.job.stock.t, op = this.job.ops[q.op], kind = op.kind, p = q.a.map((v, i) => v + (q.b[i] - v) * t.f), up = q.face === 'bottom' ? -1 : 1, C = this.colors.tool, dark = C.map(v => v * .45), U = this.pT.u;
+      gl.enable(gl.DEPTH_TEST); gl.useProgram(this.pT.p); gl.uniformMatrix4fv(U.uVP, false, VP); gl.bindVertexArray(this.gT.v);
+      const cyl = (o, W, r, len, col) => {
+        const A = Math.abs(W[2]) > .9 ? [1, 0, 0] : [0, 0, 1], X = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], V = X(W, A), l = Math.hypot(...V), Q = V.map(v => v / l), R = X(Q, W);
+        gl.uniform3fv(U.uP, o); gl.uniform3fv(U.uU, R); gl.uniform3fv(U.uV, Q); gl.uniform3fv(U.uW, W); gl.uniform2f(U.uD, r, len); gl.uniform3fv(U.uC, col); gl.drawArrays(gl.TRIANGLES, 0, this.gT.n);
+      };
+      if (kind === 'rainure') {                           // lame de scie, axe horizontal
+        const n = this.build.moves[op.cut], l = Math.hypot(n.b[0] - n.a[0], n.b[1] - n.a[1]) || 1, W = [-(n.b[1] - n.a[1]) / l, (n.b[0] - n.a[0]) / l, 0], R = 60, c = [p[0] - W[0] * q.r, p[1] - W[1] * q.r, p[2] + up * R];
+        cyl(c, W, R, q.r * 2, C); cyl(c.map((v, i) => v - W[i] * 14), W, 14, q.r * 2 + 28, dark); return;
+      }
+      const W = q.u ? q.u.map(v => -v) : [0, 0, up], at = d => p.map((v, i) => v + W[i] * d), r = q.r;
+      if (kind === 'percage' && r >= 10) { cyl(p, W, r, 10, C); cyl(at(10), W, 5, T + 18, C); cyl(at(T + 28), W, 12, 22, dark); }   // tête à charnière
+      else if (kind === 'percage' || kind === 'chant') { const L = Math.max(T, kind === 'chant' ? 40 : 0) + 18; cyl(p, W, r, L, C); cyl(at(L), W, Math.max(9, r + 2), 24, dark); }
+      else { const L = T + 16; cyl(p, W, r, L, C); cyl(at(L), W, Math.max(18, r + 6), 26, dark); }
     }
     pick(x, y) {
       const gl = this.gl; if (this.lost) return -1; this.render(true); const r = this.cv.getBoundingClientRect(), k = this.cv.width / r.width, px = new Uint8Array(4); gl.readPixels(Math.round((x - r.left) * k), Math.round(this.cv.height - (y - r.top) * k), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); this.render(); return px[2] ? px[0] + px[1] * 256 - 1 : -1;

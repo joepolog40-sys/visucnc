@@ -165,6 +165,15 @@
     const say = (lvl, op, msg) => { const d = checks.find(c => c.op === op && c.base === msg); if (d) { d.n++; d.msg = msg + ' (×' + d.n + ')'; } else checks.push({ lvl, op, msg, base: msg, n: 1 }); };
     job.notes.forEach(n => say(n.lvl || 'attention', n.op === undefined ? -1 : n.op, n.msg));
     const inside = (x, y, m) => x >= S.x0 - m && x <= S.x1 + m && y >= S.y0 - m && y <= S.y1 + m;
+    // Trajets hors matière entre les usinages, au-dessus du panneau ou devant le chant
+    const SAFE = 20; let head = null, pos = null;
+    const go = (oi, u, p, r) => {                          // u = sens de travail de l'outil, p = point d'entrée
+      const w = p.map((v, i) => v - u[i] * SAFE), same = head && head[0] * u[0] + head[1] * u[1] + head[2] * u[2] > .99;
+      const add = (a, b, dur, note) => moves.push({ op: oi, k: 'move', u, face: u[2] > .5 ? 'bottom' : 'top', a, b, r, dur, lead: true, note });
+      if (same && pos) { const l = Math.hypot(w[0] - pos[0], w[1] - pos[1], w[2] - pos[2]); if (l > .01) add(pos, w, Math.min(1.2, .12 + l / 900), 'déplacement'); } else add(w, w, .35, 'changement d\'outil ou de face');
+      add(w, p.slice(), .15, 'approche'); head = u;
+    };
+    const back = (oi, u, p, r) => { const w = p.map((v, i) => Math.abs(u[i]) > .5 ? 0 : v); for (let i = 0; i < 3; i++) if (Math.abs(u[i]) > .5) w[i] = back.top[i] - u[i] * SAFE; moves.push({ op: oi, k: 'move', u, face: u[2] > .5 ? 'bottom' : 'top', a: p.slice(), b: w, r, dur: .15, lead: true, note: 'dégagement' }); pos = w; };
     job.ops.forEach((op, oi) => {
       op.first = moves.length;
       const diaOf = g => {
@@ -181,7 +190,8 @@
           g.d = d;
           if (Math.abs(u[2]) > .9999) {
             const top = u[2] < 0, zEnd = g.through ? (top ? -1 : T + 1) : end[2];
-            moves.push({ op: oi, k: 'line', face: top ? 'top' : 'bottom', a: [g.p[0], g.p[1], g.p[2]], b: [g.p[0], g.p[1], zEnd], r: d / 2, dur: .3 });
+            const tag = op.geo.length > 1 ? 'trou ' + (op.geo.indexOf(g) + 1) + '/' + op.geo.length : 'perçage'; back.top = g.p; go(oi, u, g.p, d / 2);
+            moves.push({ op: oi, k: 'line', face: top ? 'top' : 'bottom', a: [g.p[0], g.p[1], g.p[2]], b: [g.p[0], g.p[1], zEnd], r: d / 2, dur: .35 + g.depth / 60, note: tag }); back(oi, u, [g.p[0], g.p[1], zEnd], d / 2);
             if (!inside(g.p[0], g.p[1], 0)) say('erreur', oi, 'Perçage hors du panneau (X ' + F(g.p[0]) + ', Y ' + F(g.p[1]) + ')');
             else if (!inside(g.p[0], g.p[1], -d / 2)) say('attention', oi, 'Perçage Ø' + F(d) + ' à cheval sur le bord du panneau');
             if (!g.through) {
@@ -190,7 +200,9 @@
               else if (rest > .01 && rest < 2) say('attention', oi, 'Il ne reste que ' + F(rest) + ' mm sous le perçage');
             }
           } else {
-            moves.push({ op: oi, k: 'cyl', a: g.p.slice(), b: end, u, r: d / 2, dur: .4 });
+            back.top = g.p; go(oi, u, g.p, d / 2);
+            moves.push({ op: oi, k: 'cyl', a: g.p.slice(), b: end, u, r: d / 2, dur: .35 + g.depth / 60, note: op.geo.length > 1 ? 'trou ' + (op.geo.indexOf(g) + 1) + '/' + op.geo.length : 'perçage' });
+            { const w = g.p.map((v, i) => v - u[i] * SAFE); moves.push({ op: oi, k: 'move', u, a: end, b: w, r: d / 2, dur: .2, lead: true, note: 'dégagement' }); pos = w; }
             if (Math.abs(u[2]) < 1e-4) {
               const lo = g.p[2] - d / 2, hi = T - g.p[2] - d / 2;
               if (lo < -.01 || hi < -.01) say('erreur', oi, 'Le perçage de chant Ø' + F(d) + ' déborde de l\'épaisseur (Z ' + F(g.p[2]) + ')');
@@ -208,33 +220,95 @@
           let low = Infinity, len = 0, touch = false;
           const face = g.face || 'top';
           const deep = z => face === 'top' ? z : T - z;
-          moves.push({ op: oi, k: 'line', face, a: [pts[0][0], pts[0][1], face === 'top' ? Math.max(T, pts[0][2]) : Math.min(0, pts[0][2])], b: pts[0], r: d / 2, dur: .15, lead: true });
+          const ax = [0, 0, face === 'top' ? -1 : 1], in0 = [pts[0][0], pts[0][1], face === 'top' ? Math.max(T, pts[0][2]) : Math.min(0, pts[0][2])]; back.top = in0; go(oi, ax, in0, d / 2);
+          moves.push({ op: oi, k: 'line', face, a: in0, b: pts[0], r: d / 2, dur: .35, lead: true, note: 'plongée' });
           for (let i = 0; i < pts.length; i++) {
             low = Math.min(low, deep(pts[i][2])); if (inside(pts[i][0], pts[i][1], d / 2)) touch = true;
             if (i) {
               const l = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1], pts[i][2] - pts[i - 1][2]); len += l;
-              if (l > 1e-7) moves.push({ op: oi, k: 'line', face, a: pts[i - 1], b: pts[i], r: d / 2, dur: l / 250 });
+              if (l > 1e-7) moves.push({ op: oi, k: 'line', face, a: pts[i - 1], b: pts[i], r: d / 2, dur: l / 200, note: 'fraisage · Z ' + F(pts[i][2]) });
               if (!touch && g.pts.length === 2) touch = CNC.crosses(pts[i - 1], pts[i], S);
             }
           }
+          back(oi, ax, pts[pts.length - 1], d / 2);
+          if (g.comp && face === 'top' && pts.every(p => p[2] <= .01)) for (const w of CNC.waste(S, moves, pts, d, g.comp)) moves.push({ op: oi, k: 'drop', face, rects: w, a: pos.slice(), b: pos.slice(), u: ax, r: d / 2, dur: .5, lead: true, note: 'la chute se détache' });
           if (!touch) say('attention', oi, 'Le trajet ne touche pas le panneau');
           if (low >= T - .001) say('info', oi, 'L\'outil reste au-dessus du panneau : aucune matière enlevée');
           if (low < -.01) say(low < -5 ? 'attention' : 'info', oi, 'Le fraisage descend ' + F(-low) + ' mm sous le panneau (martyr, ventouses ?)');
         } else if (g.k === 'area') {
           const c = [0, 0]; g.poly.forEach(p => { c[0] += p[0] / g.poly.length; c[1] += p[1] / g.poly.length; });
           const face = g.face || 'top';
-          moves.push({ op: oi, k: 'area', face, poly: g.poly, a: [c[0], c[1], face === 'top' ? T : 0], b: [c[0], c[1], g.z], r: (g.dia || tools[op.tool] || 8) / 2, dur: .8 });
+const top = face === 'top' ? T : 0, ax = [0, 0, face === 'top' ? -1 : 1];
+          let d = g.pocket ? diaOf(op.tool ? {} : g) : g.dia || 4; if (g.pocket && !d) { noTool = true; d = Math.min(8, g.pocket.l, g.pocket.b); }
+          const run = g.pocket && CNC.pocket({ ...g.pocket, top }, d);
+          if (run) {                                       // poche : vrai parcours de fraise
+            let at = null, pass = 0; back.top = [0, 0, top];
+            for (const s of run) {
+              const P = s.pts.map(p => [p[0], p[1], s.z]);
+              if (!at) { const e = [P[0][0], P[0][1], top]; go(oi, ax, e, d / 2); at = e; }
+              for (const p of P) { const l = Math.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]); if (l < 1e-6) continue; const up = s.pass !== pass && pass > 0 && Math.hypot(p[0] - at[0], p[1] - at[1]) > .01; if (up) { back(oi, ax, at, d / 2); const e = [p[0], p[1], top]; go(oi, ax, e, d / 2); at = e; } pass = s.pass; const q = Math.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]); moves.push({ op: oi, k: 'line', face, a: at, b: p, r: d / 2, dur: Math.max(.02, q / (Math.abs(p[2] - at[2]) > .01 ? 25 : 90)), note: s.note }); at = p; }
+            }
+            back(oi, ax, at, d / 2);
+            if (g.pocket.rd < d / 2 - .01) say('info', oi, 'Rayon d\'angle ' + F(g.pocket.rd) + ' plus petit que la fraise : l\'angle aura un rayon de ' + F(d / 2));
+          } else if (g.slot) {                             // rainure : la lame avance d'un bout à l'autre
+            const m0 = [(g.poly[0][0] + g.poly[3][0]) / 2, (g.poly[0][1] + g.poly[3][1]) / 2], m1 = [(g.poly[1][0] + g.poly[2][0]) / 2, (g.poly[1][1] + g.poly[2][1]) / 2], l = Math.hypot(m1[0] - m0[0], m1[1] - m0[1]);
+            const zs = g.score > 0 && g.score < T - g.z ? [[T - g.score, 'incision · prof. ' + F(g.score)], [g.z, 'sciage · Z ' + F(g.z)]] : [[g.z, 'sciage · Z ' + F(g.z)]];
+            for (const [z, note] of zs) { const e = [m0[0], m0[1], top]; back.top = e; go(oi, ax, e, d / 2); moves.push({ op: oi, k: 'slot', face, poly: g.poly, a: [m0[0], m0[1], z], b: [m1[0], m1[1], z], r: d / 2, dur: Math.max(.5, l / 220), note }); back(oi, ax, [m1[0], m1[1], z], d / 2); }
+          } else {
+            if (g.pocket) say('erreur', oi, 'La fraise Ø' + F(d) + ' est trop grosse pour cette poche');
+            moves.push({ op: oi, k: 'area', face, poly: g.poly, a: [c[0], c[1], top], b: [c[0], c[1], g.z], r: d / 2, dur: .8 });
+          }
           const rest = face === 'top' ? g.z : T - g.z;
           if (rest < -.01) say('attention', oi, 'Descend ' + F(-rest) + ' mm au-delà du panneau');
           if (!g.poly.some(p => inside(p[0], p[1], .01)) && !inside(c[0], c[1], 0)) say('erreur', oi, 'Usinage hors du panneau');
         }
       }
       if (noTool) say('attention', oi, 'Diamètre de l\'outil ' + (op.tool || '?') + ' inconnu : valeur provisoire utilisée. À saisir dans « Outils »');
-      op.last = moves.length;
+      op.last = moves.length; op.cut = moves.findIndex((m, i) => i >= op.first && !m.lead);
     });
     let t = 0; moves.forEach(m => { m.t0 = t; t += m.dur; m.t1 = t; });
+    job.ops.forEach(o => { o.t0 = o.cut >= 0 ? moves[o.cut].t0 : -1; });
     const rank = { erreur: 0, attention: 1, info: 2 }; checks.sort((a, b) => rank[a.lvl] - rank[b.lvl] || a.op - b.op);
     return { moves, checks, total: t, unknown: [...unknown] };
+  };
+  /* Parcours d'une poche : du centre vers le bord, tour par tour, passe par passe. Le recouvrement est plafonné pour ne rien laisser dans les angles. */
+  CNC.pocket = function (k, d) {
+    const r = d / 2, hl = k.l / 2 - r, hb = k.b / 2 - r; if (hl < -.01 || hb < -.01) return null;
+    const h = Math.max(0, Math.min(hl, hb)), ex = Math.max(0, hl) - h, ey = Math.max(0, hb) - h, step = Math.min(d * Math.min(1, Math.max(.1, (k.xy || 80) / 100)), 1.4 * r), n = Math.max(1, Math.ceil(h / step)), np = k.zt > 0 ? Math.max(1, Math.ceil(k.depth / k.zt - 1e-6)) : 1, out = [];
+    for (let q = 1; q <= np; q++) {
+      const z = k.top - k.depth * q / np;
+      for (let i = 0; i <= n; i++) {
+        const w = h * i / n; let p = i === 0 || w < .01 ? [[-ex, -ey], [ex, ey]] : CNC.roundRect(0, 0, 2 * (ex + w), 2 * (ey + w), Math.max(0, (k.rd || 0) - r) * i / n, 0);
+        if (i && w >= .01) { p.push(p[0].slice()); if (!k.ccw) p.reverse(); } else if (i) continue;
+        out.push({ z, pts: p.map(c => k.map(c[0], c[1])), note: (np > 1 ? 'passe ' + q + '/' + np + ' · ' : '') + (i ? 'tour ' + i + '/' + n : 'ouverture au centre') + ' · Z ' + Math.round(z * 100) / 100, pass: q });
+      }
+    }
+    return out;
+  };
+  /* Chutes détachées par un contour débouchant : petits morceaux isolés du côté de l'outil. Les grands (panneau de nesting) restent. */
+  CNC.waste = function (S, moves, pts, d, side) {
+    const W = S.x1 - S.x0, H = S.y1 - S.y0, c = Math.max(1, Math.max(W, H) / 1200); if (d < 3 * c) return [];
+    const nx = Math.ceil(W / c), ny = Math.ceil(H / c), G = new Uint8Array(nx * ny), X = i => S.x0 + (i + .5) * c, Y = j => S.y0 + (j + .5) * c;
+    for (const m of moves) if (m.k === 'line' && m.face === 'top' && Math.max(m.a[2], m.b[2]) <= .01) {
+      const [ax, ay] = m.a, dx = m.b[0] - ax, dy = m.b[1] - ay, q = dx * dx + dy * dy, r = m.r;
+      const i0 = Math.max(0, Math.floor((Math.min(ax, m.b[0]) - r - S.x0) / c)), i1 = Math.min(nx - 1, Math.ceil((Math.max(ax, m.b[0]) + r - S.x0) / c)), j0 = Math.max(0, Math.floor((Math.min(ay, m.b[1]) - r - S.y0) / c)), j1 = Math.min(ny - 1, Math.ceil((Math.max(ay, m.b[1]) + r - S.y0) / c));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const x = X(i) - ax, y = Y(j) - ay, t = q ? Math.max(0, Math.min(1, (x * dx + y * dy) / q)) : 0; if (Math.hypot(x - dx * t, y - dy * t) <= r) G[j * nx + i] = 1; }
+    }
+    for (const m of moves) if (m.k === 'drop') for (const r of m.rects) for (let j = Math.max(0, Math.round((r[1] - S.y0) / c)); j < Math.min(ny, Math.round((r[3] - S.y0) / c)); j++) for (let i = Math.max(0, Math.round((r[0] - S.x0) / c)); i < Math.min(nx, Math.round((r[2] - S.x0) / c)); i++) G[j * nx + i] = 1;
+    const out = [], max = nx * ny * .2, st = [];
+    for (let k = 1; k < pts.length; k++) {
+      const a = pts[k - 1], b = pts[k], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l < 1e-6) continue;
+      const o = side * (d / 2 + 1.5 * c), ux = (b[0] - a[0]) / l, uy = (b[1] - a[1]) / l;
+      for (let q = 0; q <= l; q += Math.max(4 * c, l / 200)) {
+        const i = Math.floor((a[0] + ux * q - uy * o - S.x0) / c), j = Math.floor((a[1] + uy * q + ux * o - S.y0) / c); if (i < 0 || j < 0 || i >= nx || j >= ny || G[j * nx + i]) continue;
+        const cells = []; st.push(j * nx + i); G[j * nx + i] = 2;
+        while (st.length) { const n = st.pop(), x = n % nx; cells.push(n); if (x && !G[n - 1]) { G[n - 1] = 2; st.push(n - 1); } if (x < nx - 1 && !G[n + 1]) { G[n + 1] = 2; st.push(n + 1); } if (n >= nx && !G[n - nx]) { G[n - nx] = 2; st.push(n - nx); } if (n < nx * (ny - 1) && !G[n + nx]) { G[n + nx] = 2; st.push(n + nx); } }
+        if (cells.length > max) continue;
+        cells.sort((p, r) => p - r); const R = []; let s0 = cells[0], pr = s0; const put = () => { const y = Math.floor(s0 / nx); R.push([S.x0 + (s0 % nx - 1) * c, S.y0 + (y - 1) * c, S.x0 + (pr % nx + 2) * c, S.y0 + (y + 2) * c]); };
+        for (let n = 1; n < cells.length; n++) { if (cells[n] !== pr + 1 || cells[n] % nx === 0) { put(); s0 = cells[n]; } pr = cells[n]; } put(); out.push(R);
+      }
+    }
+    return out;
   };
   CNC.crosses = (a, b, S) => { for (let k = 0; k <= 40; k++) { const x = a[0] + (b[0] - a[0]) * k / 40, y = a[1] + (b[1] - a[1]) * k / 40; if (x >= S.x0 && x <= S.x1 && y >= S.y0 && y <= S.y1) return true; } return false; };
   CNC.lineAt = text => { const nl = []; for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) nl.push(i); return p => { let a = 0, b = nl.length; while (a < b) { const m = a + b >> 1; if (nl[m] < p) a = m + 1; else b = m; } return a + 1; }; };

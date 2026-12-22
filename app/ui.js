@@ -5,7 +5,7 @@
   const KEY = 'visucnc.v1', fmt = v => (Math.round(v * 100) / 100).toString().replace('.', ','), num = s => parseFloat(String(s).replace(',', '.'));
   let mem = { prof: 'Ma CNC', profiles: { 'Ma CNC': {} } }; try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.profiles && s.profiles[s.prof]) mem = s; } catch (e) { }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(mem)); } catch (e) { } };
-  let cur = null, V = null, sel = -1, playing = 0, demoTools = null;      // cur = { name, text, conn, job, build, opt }
+  let cur = null, V = null, sel = -1, playing = 0, aim = -1, demoTools = null;      // cur = { name, text, conn, job, build, opt }
   const tools = () => demoTools || mem.profiles[mem.prof];
   const kindCss = k => { const i = ['percage', 'chant', 'fraisage', 'rainure', 'poche'].indexOf(k), c = V && i >= 0 ? V.colors.kinds[i] : [.5, .5, .5]; return 'rgb(' + c.map(v => Math.round(v * 255)).join(',') + ')'; };
 
@@ -39,12 +39,12 @@
     cur.build = CNC.build(cur.job, tools()); const S = cur.job.fin || cur.job.stock;
     $('file').replaceChildren(el('b', { text: cur.name }), ' · ' + [S.x1 - S.x0, S.y1 - S.y0, S.t].map(fmt).join(' × ') + ' mm · ' + cur.conn.nom + (cur.conn.etat === 'Expérimental' ? ' (expérimental)' : ''));
     const raw = cur.job.fin && (cur.job.fin.x1 !== cur.job.stock.x1 || cur.job.fin.y1 !== cur.job.stock.y1 || cur.job.stock.x0 || cur.job.stock.y0); $('oRaw').hidden = !raw;
-    if (V) V.load(cur.job, cur.build, keep); $('tl').value = 1000; if (V && keep) V.seek(cur.build.total); ops(); checks(); toolTab(); code();
+    if (V) V.load(cur.job, cur.build, keep); $('tl').value = 1000; if (V && keep) V.seek(cur.build.total); ops(); checks(); toolTab(); code(); status();
   }
 
   /* ---------- Onglets ---------- */
   function row(op, i) {
-    const b = el('button', { class: 'row' + (op.off ? ' off' : '') + (i === sel ? ' sel' : ''), 'data-op': i, onclick: () => select(i, true) }), sw = el('i'); sw.style.setProperty('--k', kindCss(op.kind)); const n = op.geo.length;
+    const b = el('button', { class: 'row' + (op.off ? ' off' : '') + (i === sel ? ' sel' : ''), 'data-op': i, onclick: () => playFrom(i), title: 'Lire à partir de 2 secondes avant cette étape' }), sw = el('i'); sw.style.setProperty('--k', kindCss(op.kind)); const n = op.geo.length;
     const d = [op.sub, op.info, n > 1 ? n + ' trous' : '', op.tool ? 'outil ' + op.tool : op.geo[0] && op.geo[0].dia ? 'Ø' + fmt(op.geo[0].dia) : '', 'ligne ' + op.line].filter(Boolean).join(' · ');
     b.append(sw, el('span', {}, el('b', { text: (i + 1) + '. ' + op.name }), el('small', { text: d }), op.unsupported ? el('small', { class: 'bad', text: 'Non simulé' }) : op.off ? el('small', { text: 'Désactivé dans le programme' }) : null)); return b;
   }
@@ -54,7 +54,7 @@
     $('chk').replaceChildren(...(C.length ? C.map(c => { const o = cur.job.ops[c.op], b = el('button', { class: 'row chk', onclick: () => { if (o) select(c.op, false); } }); b.append(el('i'), el('span', {}, el('b', { class: c.lvl, text: lab[c.lvl] + (o ? ' · ' + (c.op + 1) + '. ' + o.name : '') }), el('small', { text: c.msg }))); b.firstChild.style.setProperty('--k', c.lvl === 'erreur' ? 'var(--err)' : c.lvl === 'attention' ? 'var(--warn)' : 'var(--mut)'); return b; }) : [el('p', { text: 'Rien à signaler sur la géométrie de ce fichier. Cela ne garantit pas qu\'il est sûr sur la machine.' })]));
   }
   function toolTab() {
-    const T = tools(), used = new Set(cur.job.ops.filter(o => o.tool && o.geo.some(g => !(g.dia > 0) && g.k !== 'area')).map(o => String(o.tool))), all = [...new Set([...used, ...Object.keys(T)])].sort((a, b) => a.localeCompare(b, 'fr', { numeric: true })), miss = [...used].filter(t => !(T[t] > 0)).length; $('t-tool').querySelector('.n').textContent = miss || '';
+    const T = tools(), used = new Set(cur.job.ops.filter(o => o.tool && o.geo.some(g => !(g.dia > 0) && (g.k !== 'area' || o.kind === 'poche'))).map(o => String(o.tool))), all = [...new Set([...used, ...Object.keys(T)])].sort((a, b) => a.localeCompare(b, 'fr', { numeric: true })), miss = [...used].filter(t => !(T[t] > 0)).length; $('t-tool').querySelector('.n').textContent = miss || '';
     const out = [];
     if (cur.conn.id === 'gcode') {
       const S = cur.job.stock, f = (k, l, v) => el('div', { class: 'f' + (cur.job.needStock ? ' miss' : '') }, el('label', { for: 'st-' + k, text: l }), el('input', { id: 'st-' + k, type: 'number', step: 'any', min: '0', value: Math.round(v * 100) / 100 })), z = el('select', { id: 'st-z' }, el('option', { value: 'dessus', text: 'Dessus' }), el('option', { value: 'dessous', text: 'Dessous' })); z.value = cur.job.zero;
@@ -88,11 +88,19 @@
   TABS.forEach((b, i) => { b.addEventListener('click', () => tab(b)); b.addEventListener('keydown', e => { const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0; if (d) { const n = TABS[(i + d + TABS.length) % TABS.length]; tab(n); n.focus(); } }); });
 
   /* ---------- Lecture ---------- */
-  function stop() { playing = 0; $('go').textContent = 'Lire'; }
-  function step(t) { if (!playing) return; const dt = Math.min(.1, (t - playing) / 1000); playing = t; V.seek(V.time + dt * $('spd').value); $('tl').value = 1000 * V.time / cur.build.total; follow(); if (V.time >= cur.build.total) return stop(); requestAnimationFrame(step); }
-  function follow() { const i = V.index(V.time), m = cur.build.moves[i]; if (m && m.op !== sel && playing) { sel = m.op; document.querySelectorAll('#ops .row').forEach(r => r.classList.toggle('sel', +r.dataset.op === sel)); const r = document.querySelector('#ops .row.sel'); if (r && !$('ops').hidden) r.scrollIntoView({ block: 'nearest' }); if (!$('code').hidden) code(); } }
-  $('go').addEventListener('click', () => { if (!V || !cur || !cur.build.moves.length) return; if (playing) return stop(); if (V.time >= cur.build.total) V.seek(0); V.sel = -1; $('go').textContent = 'Pause'; playing = performance.now(); requestAnimationFrame(step); });
-  $('tl').addEventListener('input', e => { if (!V || !cur) return; stop(); V.seek(cur.build.total * e.target.value / 1000); });
+  const stat = el('div', { id: 'stat', 'aria-live': 'off', style: 'font-size:14px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:1.45em' }); $('tl').parentNode.prepend(stat); $('opts').style.bottom = '94px';
+  const toolName = m => { const o = cur.job.ops[m.op], miss = o.tool && !(tools()[o.tool] > 0) && !(o.geo[0] && o.geo[0].dia > 0); return ' · ' + (o.kind === 'rainure' ? 'lame, largeur ' : o.kind === 'percage' || o.kind === 'chant' ? 'mèche Ø' : 'fraise Ø') + fmt(m.r * 2) + (o.tool ? ' (outil ' + o.tool + (miss ? ', diamètre à saisir' : '') + ')' : ''); };
+  function status() { const m = V && cur && cur.build.moves[V.index(V.time)]; stat.textContent = m ? (m.op + 1) + '. ' + cur.job.ops[m.op].name + (m.note ? ' · ' + m.note : '') + toolName(m) : cur ? 'Pièce terminée' : ''; }
+  function run() { V.sel = -1; $('go').textContent = 'Pause'; const on = playing; playing = performance.now(); if (!on) requestAnimationFrame(step); }
+  function playFrom(i) {                                   // clic sur une étape : lecture 2 s avant son début
+    select(i, false); const o = cur.job.ops[i]; if (!V || !(o.t0 >= 0)) return;
+    aim = i; V.seek(Math.max(0, o.t0 - 2 * $('spd').value)); run();
+  }
+  function stop() { playing = 0; aim = -1; $('go').textContent = 'Lire'; if (cur) status(); }
+  function step(t) { if (!playing) return; const dt = Math.max(0, Math.min(.1, (t - playing) / 1000)); playing = Math.max(1, t); V.seek(V.time + dt * $('spd').value); $('tl').value = 1000 * V.time / cur.build.total; follow(); status(); if (V.time >= cur.build.total) return stop(); requestAnimationFrame(step); }
+  function follow() { const i = V.index(V.time), m = cur.build.moves[i]; if (m && m.op >= aim) aim = -1; if (m && m.op !== sel && playing && aim < 0) { sel = m.op; document.querySelectorAll('#ops .row').forEach(r => r.classList.toggle('sel', +r.dataset.op === sel)); const r = document.querySelector('#ops .row.sel'); if (r && !$('ops').hidden) r.scrollIntoView({ block: 'nearest' }); if (!$('code').hidden) code(); } }
+  $('go').addEventListener('click', () => { if (!V || !cur || !cur.build.moves.length) return; if (playing) return stop(); if (V.time >= cur.build.total) V.seek(0); run(); });
+  $('tl').addEventListener('input', e => { if (!V || !cur) return; stop(); V.seek(cur.build.total * e.target.value / 1000); status(); });
 
   /* ---------- Commandes ---------- */
   [['iso', '3D'], ['dessus', 'Dessus'], ['dessous', 'Dessous'], ['avant', 'Avant'], ['droite', 'Droite']].forEach(([k, l]) => $('views').append(el('button', { text: l, onclick: () => V && cur && V.view(k) })));

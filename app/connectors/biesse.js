@@ -67,7 +67,7 @@
           const op = add('Rainure / sciage', 'rainure'), f = face(0, crn), th = ev(k.TH, 0) || ev(k.THK, 0) || 4, x = ev(k.X, 0), y = ev(k.Y, 0), l = ev(k.L, 0), crc = Math.round(ev(k.CRC, 0));
           if (!k.TH && !k.THK) note('Épaisseur de lame absente du fichier : 4 mm supposés', job.ops.length - 1);
           const a = f.p(x, y, 0), b = n === 'CUT_X' ? f.p(x + l, y, 0) : f.p(x, y + l, 0), d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / d, ny = (b[0] - a[0]) / d, s = crc === 2 ? 1 : crc === 1 ? -1 : 0, lo = (s - 1) * th / 2, hi = (s + 1) * th / 2;
-          op.geo.push({ k: 'area', z: T - ev(k.DP, 0) - ev(k.Z, 0), dia: th, poly: [[a[0] + nx * lo, a[1] + ny * lo], [b[0] + nx * lo, b[1] + ny * lo], [b[0] + nx * hi, b[1] + ny * hi], [a[0] + nx * hi, a[1] + ny * hi]] });
+          op.geo.push({ k: 'area', z: T - ev(k.DP, 0) - ev(k.Z, 0), dia: th, slot: true, poly: [[a[0] + nx * lo, a[1] + ny * lo], [b[0] + nx * lo, b[1] + ny * lo], [b[0] + nx * hi, b[1] + ny * hi], [a[0] + nx * hi, a[1] + ny * hi]] });
           op.info = 'prof. ' + ev(k.DP, 0);
         } else if (/^(PARAM|OFFSET|SHIFT|ISO|COMMENT|WFC|WFL)$/.test(n) || true) {
           if (n === 'SHIFT' || n === 'OFFSET' || n === 'ISO') note('Instruction ' + n + ' non reproduite : positions à vérifier', undefined, 'erreur');
