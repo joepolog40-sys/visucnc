@@ -49,9 +49,3 @@ Repère commun en mm : X longueur, Y largeur, Z = 0 sous le panneau. Géométrie
 ## Essayer sur son PC
 
 Avec Node.js 22 : `npm install`, `node desktop/build/icone.js`, puis `npm start`. `npm test` lance les tests.
-
-## Signalements
-
-Le bouton « Signaler un problème » ouvre une demande GitHub déjà remplie : description, étape, contexte et fichier CNC compressé si l'utilisateur le laisse coché. Rien ne part sans sa validation sur GitHub. Les demandes et leurs fichiers sont **publics**.
-
-Pour récupérer le fichier joint : enregistrer le texte de la demande, puis `node tools/signalement.js demande.txt`.

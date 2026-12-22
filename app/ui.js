@@ -22,19 +22,17 @@
   matchMedia('(prefers-color-scheme:dark)').addEventListener('change', theme); const mo = new MutationObserver(theme); mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] }); theme();
   function labels(v) { const pn = $('pin'); if (pn && pn.at) { const q = v.project(pn.at, true); pn.style.left = q[0] + 'px'; pn.style.top = q[1] + 'px'; } document.querySelectorAll('.ax').forEach(a => { const i = +a.dataset.i, p = [0, 0, 0]; p[i] = v.axLen * (i === 2 ? .8 : 1) * 1.12; const q = v.project(p); a.style.left = q[0] + 'px'; a.style.top = q[1] + 'px'; }); }
   function pin(p) { const e = $('pin'); e.at = p; e.hidden = !p; if (p && V) { if (V.follow) $('oFol').click(); V.look(V.world(p), 260); } }
-  function fail(m) { $('fail').hidden = !m; $('repf').hidden = !last; if (last) last.error = m || ''; $('fail').querySelector('p').textContent = m || ''; }
+  function fail(m) { $('fail').hidden = !m; $('fail').querySelector('p').textContent = m || ''; }
 
   /* ---------- Chargement ---------- */
   function decode(buf) { const b = new Uint8Array(buf); if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b); try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch (e) { return new TextDecoder('windows-1252').decode(b); } }
-  let last = null;                                         // dernier fichier essayé, même refusé
   function loadBytes(name, buf, keep, near) {
-    last = { name, raw: new Uint8Array(buf.slice ? buf.slice(0) : buf), error: '' };
     const head = new Uint8Array(buf.slice ? buf.slice(0, 4000) : buf); let zero = 0; head.forEach(x => { if (x === 0) zero++; });
     if (/\.mprxe?$/i.test(name) || zero > 20 && head[0] !== 0xff) { stop(); fail(/\.mprxe?$/i.test(name) ? 'Les fichiers MPRX et MPRXE sont dans un format fermé. Dans woodWOP, enregistrer le programme au format .mpr, puis l\'ouvrir ici.' : 'Ce fichier est binaire. VisuCNC lit les programmes CNC au format texte.'); return; }
     load(name, decode(buf), { keep, near });
   }
   function load(name, text, o) {
-    o = o || {}; stop(); if (!last || last.name !== name || o.demo) last = { name, raw: new TextEncoder().encode(text), error: '' }; if (!o.keep) { demoTools = o.tools ? { ...o.tools } : null; demoParams = {}; if (!o.demo) $('demo').value = ''; }
+    o = o || {}; stop(); if (!o.keep) { demoTools = o.tools ? { ...o.tools } : null; demoParams = {}; if (!o.demo) $('demo').value = ''; }
     const id = $('conn').value, auto = CNC.detect(text, name), sure = auto && auto.detect(text, name) === 1; let conn = id && !o.demo ? CNC.connectors.find(c => c.id === id) : auto;
     if (sure && conn !== auto) { conn = auto; $('conn').value = ''; }     // format choisi à la main mais contredit par le fichier
     if (!conn) { fail('Format non reconnu pour « ' + name + ' ». Choisir le format dans la liste en haut. S\'il n\'y figure pas, un connecteur doit être ajouté.'); return; }
@@ -79,7 +77,7 @@
       out.push(el('div', { class: 'cg' }, section(op), el('dl', {}, ...L)));
     }
     cur.build.checks.filter(c => c.op === i).slice(0, 4).forEach(c => out.push(el(c.p ? 'button' : 'p', { class: 'pb ' + c.lvl, text: c.msg, ...(c.p ? { onclick: () => pin(c.p) } : {}) })));
-    out.push(el('button', { class: 'pb', text: 'Signaler un problème sur cette étape', onclick: () => report(i) })); C.replaceChildren(...out);
+    C.replaceChildren(...out);
   }
   /* Frise : une couleur par étape, largeur = durée. */
   function strip() {
@@ -171,33 +169,13 @@
   let dd = 0; addEventListener('dragenter', e => { e.preventDefault(); dd++; $('drop').hidden = false; }); addEventListener('dragover', e => e.preventDefault()); addEventListener('dragleave', () => { if (--dd <= 0) { dd = 0; $('drop').hidden = true; } });
   addEventListener('drop', e => { e.preventDefault(); dd = 0; $('drop').hidden = true; const f = e.dataTransfer.files[0]; if (f && window.desktop) window.desktop.openDropped(f).then(ok => { if (!ok) readFile(f); }); else readFile(f); });
 
-  /* ---------- Signaler un problème ---------- */
-  let ver = '', draft = null, made = 0;
-  const ok = () => cur && last && cur.name === last.name && !last.error;                 // faux si le fichier a été refusé
-  async function prepare() {
-    const n = ++made, step = +$('rs').value, g = ok(), r = await CNC.report({ kind: $('rk').value, text: $('rt').value.trim(), name: last ? last.name : 'sans fichier', raw: last && last.raw, file: $('rf').checked, step, version: ver, format: g ? cur.conn.nom : '', job: g ? cur.job : null, build: g ? cur.build : null, tools: tools(), error: last && last.error });
-    if (n === made) { draft = r; $('rp').textContent = r.title + '\n\n' + r.body; } return r;
-  }
-  function report(i) {
-    stop(); const g = ok(), J = g ? cur.job.ops : []; $('rs').replaceChildren(el('option', { value: -1, text: 'Tout le fichier ou aucune étape' }), ...J.slice(0, 800).map((o, k) => el('option', { value: k, text: (k + 1) + '. ' + o.name + (o.unsupported ? ' (non simulé)' : '') })));
-    $('rs').value = g && i >= 0 ? i : -1; $('rk').value = last && last.error ? 'Fichier refusé' : !g || J[i] && J[i].unsupported ? 'Usinage manquant' : i >= 0 && J[i] ? 'Mauvaise position ou dimension' : CNC.reportKinds[0]; $('rfn').textContent = last ? 'Joindre le fichier ' + last.name : 'Aucun fichier ouvert'; $('rf').disabled = !last; $('rf').checked = !!last; $('rt').value = ''; $('rm').hidden = true; $('dlg').showModal(); $('rt').focus(); prepare();
-  }
-  $('rk').append(...CNC.reportKinds.map(k => el('option', { text: k }))); $('rep').addEventListener('click', () => report(sel)); $('repf').addEventListener('click', () => report(-1)); $('rc').addEventListener('click', () => $('dlg').close());
-  ['rk', 'rs', 'rf', 'rt'].forEach(k => $(k).addEventListener('input', prepare));
-  $('rg').addEventListener('click', async () => {
-    const m = $('rm'), say = t => { m.hidden = false; m.textContent = t; }; if (!$('rt').value.trim()) { say('Décrire le problème en une phrase avant de continuer.'); return $('rt').focus(); }
-    const r = await prepare(); if (r.paste) { try { window.desktop && window.desktop.copy ? await window.desktop.copy(r.body) : await navigator.clipboard.writeText(r.body); } catch (e) { return say('Copie impossible. Ouvrir « Voir ce qui sera préparé », copier le texte, puis recommencer.'); } }
-    if (window.desktop && window.desktop.report) await window.desktop.report(r.url); else window.open(r.url, '_blank', 'noopener');
-    say(r.paste ? 'GitHub est ouvert. Le signalement est copié : cliquer dans le grand cadre, faire Ctrl+V, puis « Create ».' : r.big ? 'GitHub est ouvert. Le fichier est trop gros : le glisser dans le grand cadre, puis « Create ».' : 'GitHub est ouvert et déjà rempli. Relire, puis cliquer sur « Create » pour envoyer.');
-  });
-
   /* ---------- Application Windows ---------- */
   const D = window.desktop;
   if (D) {
     $('watch').hidden = false; $('open').addEventListener('click', () => D.open());
     D.onFile(f => { const near = {}; for (const k in f.near || {}) near[k] = decode(f.near[k]); loadBytes(f.name, f.data, f.reload, near); });
     $('watch').addEventListener('click', async e => { const on = e.currentTarget.getAttribute('aria-pressed') !== 'true', b = e.currentTarget; b.setAttribute('aria-pressed', await D.watch(on)); });
-    D.onUpdate(u => { $('upd').hidden = false; $('updt').textContent = u.text; $('updb').hidden = !u.ready; if (u.hide) setTimeout(() => { $('upd').hidden = true; }, 4000); }); $('updb').addEventListener('click', () => D.install()); D.version().then(v => { ver = v; document.querySelector('h1').title = 'Version ' + v; });
+    D.onUpdate(u => { $('upd').hidden = false; $('updt').textContent = u.text; $('updb').hidden = !u.ready; if (u.hide) setTimeout(() => { $('upd').hidden = true; }, 4000); }); $('updb').addEventListener('click', () => D.install()); D.version().then(v => { document.querySelector('h1').title = 'Version ' + v; });
   } else $('open').addEventListener('click', () => $('pick').click());
 
   /* ---------- Démarrage (reprend le fichier ouvert si la page se recharge) ---------- */
