@@ -365,11 +365,9 @@
       $('t-tool').querySelector('.n').textContent = missing || '';
       const out = [];
       if (conn.id === 'gcode') out.push(...stockForm());
-      if (conn.id === 'woodwop' && !app.demo) out.push(...components());
+      if (conn.id === 'woodwop') out.push(...components());
       out.push(el('h2', { text: 'Outils et vitesses' }));
-      if (app.demo)
-        out.push(el('p', { text: "Outils fictifs de l'exemple. Un vrai fichier utilise la table de la machine." }));
-      else out.push(...machine());
+      out.push(...machine());
       if (all.length)
         out.push(
           el(
@@ -388,21 +386,19 @@
           )
         );
       else out.push(el('p', { text: 'Ce fichier donne lui-même les diamètres : rien à saisir.' }));
-      if (!app.demo) {
-        const copy = el('button', {
-          text: 'Copier la table',
-          onclick: async () => {
-            const text = JSON.stringify({ machine: app.machine(), diametres: T, reglages: P }, null, 1);
-            const ok = await navigator.clipboard.writeText(text).then(
-              () => true,
-              () => false
-            );
-            copy.textContent = ok ? 'Table copiée' : 'Copie refusée';
-            setTimeout(() => (copy.textContent = 'Copier la table'), 1600);
-          }
-        });
-        out.push(el('div', { class: 'act' }, copy));
-      }
+      const copy = el('button', {
+        text: 'Copier la table',
+        onclick: async () => {
+          const text = JSON.stringify({ machine: app.machine(), diametres: T, reglages: P }, null, 1);
+          const ok = await navigator.clipboard.writeText(text).then(
+            () => true,
+            () => false
+          );
+          copy.textContent = ok ? 'Table copiée' : 'Copie refusée';
+          setTimeout(() => (copy.textContent = 'Copier la table'), 1600);
+        }
+      });
+      out.push(el('div', { class: 'act' }, copy));
       $('tool').replaceChildren(...out.filter(Boolean));
     }
 

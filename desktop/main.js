@@ -1,4 +1,4 @@
-/* VisuCNC — application Windows : fenêtre, ouverture et suivi des fichiers, mise à jour automatique. */
+/* VisuCNC — application Windows : fenêtre, ouverture des fichiers, mise à jour automatique. */
 'use strict';
 const { app, BrowserWindow, Menu, dialog, ipcMain, protocol } = require('electron');
 const path = require('path');
@@ -9,8 +9,6 @@ const EXT = ['mpr', 'mprx', 'mprxe', 'cix', 'xcs', 'nc', 'gcode', 'tap', 'cnc', 
 const CSP =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'";
 let win = null,
-  current = null,
-  watching = false,
   waiting = null,
   ready = false;
 
@@ -64,7 +62,7 @@ function drawing(file) {
   }
   return null;
 }
-function send(file, reload) {
+function send(file) {
   if (!allowed(file)) return false;
   try {
     if (fs.statSync(file).size > 40e6) {
@@ -72,31 +70,17 @@ function send(file, reload) {
       return false;
     }
     const buf = fs.readFileSync(file);
-    if (!reload) {
-      const old = current;
-      current = file;
-      if (watching) {
-        if (old) fs.unwatchFile(old);
-        follow();
-      }
-    }
     win.webContents.send('file', {
       name: path.basename(file),
       data: new Uint8Array(buf),
       near: components(file, buf),
-      step: drawing(file),
-      reload: !!reload
+      step: drawing(file)
     });
     return true;
   } catch (e) {
-    if (!reload) dialog.showErrorBox('VisuCNC', 'Lecture impossible : ' + e.message);
+    dialog.showErrorBox('VisuCNC', 'Lecture impossible : ' + e.message);
     return false;
   }
-}
-function follow() {
-  fs.watchFile(current, { interval: 1000 }, (a, b) => {
-    if (a.mtimeMs !== b.mtimeMs && a.size > 0) setTimeout(() => send(current, true), 250);
-  });
 }
 async function choose() {
   const r = await dialog.showOpenDialog(win, {
@@ -177,13 +161,6 @@ function create() {
 const mine = e => win && e.sender === win.webContents;
 ipcMain.handle('open', e => mine(e) && choose());
 ipcMain.handle('open-path', (e, f) => mine(e) && send(f));
-ipcMain.handle('watch', (e, on) => {
-  if (!mine(e)) return false;
-  if (current) fs.unwatchFile(current);
-  watching = !!on;
-  if (watching && current) follow();
-  return watching;
-});
 ipcMain.handle('version', () => app.getVersion());
 ipcMain.handle('install', e => {
   if (mine(e) && updater) updater.quitAndInstall();

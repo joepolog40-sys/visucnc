@@ -10,7 +10,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <link rel="stylesheet" href="style.css" />
   </head>
-  <body>
+  <body class="empty">
     <header>
       <h1>VisuCNC</h1>
       <div id="file" aria-live="polite"></div>
@@ -23,11 +23,6 @@
         <div id="moreM" class="pop" hidden>
           <label for="conn">Format du fichier</label>
           <select id="conn"></select>
-          <label for="demo">Exemples</label>
-          <select id="demo">
-            <option value="">Choisir un exemple</option>
-          </select>
-          <button id="watch" class="chk" aria-pressed="false" hidden>Mettre à jour si le fichier change</button>
           <p id="ver" hidden></p>
         </div>
       </div>
@@ -103,6 +98,11 @@
             <option value="10">10×</option>
           </select>
         </div>
+        <div id="hello">
+          <p>Ouvrir un programme CNC pour le voir en 3D</p>
+          <button id="open2" class="main">Ouvrir un fichier</button>
+          <small>ou le déposer ici : woodWOP .mpr, Biesse .cix, SCM .xcs, G-code</small>
+        </div>
         <div id="drop" hidden>Déposer le programme ou le dessin ici</div>
       </section>
       <aside>
@@ -133,7 +133,6 @@
     <script src="connectors/biesse.js"></script>
     <script src="connectors/scm.js"></script>
     <script src="connectors/gcode.js"></script>
-    <script src="samples.js"></script>
     <script src="machines.js"></script>
     <script src="advice.js"></script>
     <script src="step.js"></script>

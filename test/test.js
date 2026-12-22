@@ -11,7 +11,7 @@ for (const f of [
   'connectors/biesse.js',
   'connectors/scm.js',
   'connectors/gcode.js',
-  'samples.js'
+  '../test/samples.js'
 ])
   vm.runInThisContext(fs.readFileSync(path.join(__dirname, '../app', f), 'utf8'), f);
 const near = (a, b, m) => assert(Math.abs(a - b) < 0.02, `${m}: ${a} au lieu de ${b}`);

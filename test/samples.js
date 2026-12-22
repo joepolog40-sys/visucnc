@@ -1,4 +1,4 @@
-/* Exemples fictifs, un par connecteur, pour la prise en main et les tests. */
+/* Programmes fictifs, un par connecteur, pour les tests. */
 CNC.samples = {
   woodwop: {
     name: 'exemple-cote-armoire.mpr',

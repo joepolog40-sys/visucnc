@@ -40,9 +40,8 @@
     cur: null, // { name, text, conn, job, build, opt }
     step: null, // dessin comparé : { name, solids, res, error }
     sel: -1,
-    demo: null, // outils et réglages fictifs d'un exemple
-    tools: () => (app.demo ? app.demo.tools : mem.profiles[mem.prof]),
-    params: () => (app.demo ? app.demo.params : mem.params[mem.prof] || (mem.params[mem.prof] = {})),
+    tools: () => mem.profiles[mem.prof],
+    params: () => mem.params[mem.prof] || (mem.params[mem.prof] = {}),
     color(kind) {
       const i = ['percage', 'chant', 'fraisage', 'rainure', 'poche'].indexOf(kind);
       const c = V && i >= 0 ? V.colors.kinds[i] : [0.5, 0.5, 0.5];
@@ -60,7 +59,7 @@
       app.saveTools();
     },
     saveTools() {
-      if (!app.demo) store.set(KEY, mem);
+      store.set(KEY, mem);
       rebuild(true);
     },
     components: () => Object.keys(parts),
@@ -138,7 +137,7 @@
       return new TextDecoder('windows-1252').decode(b);
     }
   }
-  function loadBytes(name, buf, keep, near) {
+  function loadBytes(name, buf, near) {
     const head = new Uint8Array(buf).subarray(0, 4000);
     const closed = /\.mprxe?$/i.test(name);
     if (closed || (head[0] !== 0xff && head.filter(x => x === 0).length > 20)) {
@@ -149,13 +148,13 @@
           : 'Ce fichier est binaire. VisuCNC lit les programmes CNC au format texte.'
       );
     }
-    load(name, decode(buf), { keep, near });
+    load(name, decode(buf), { near });
   }
-  /* o : keep = même fichier relu, demo = exemple { tools }, opt = panneau du G-code, near = composants voisins. */
+  /* o : keep = même fichier, réglage modifié, opt = panneau du G-code, near = composants voisins. */
   function load(name, text, o = {}) {
     stop();
     const id = $('conn').value;
-    const conn = o.demo ? CNC.detect(text, name) : CNC.pickFormat(text, name, id);
+    const conn = CNC.pickFormat(text, name, id);
     if (!conn)
       return fail(
         `Format non reconnu pour « ${name} ». Le choisir dans Options. S'il n'y figure pas, un connecteur doit être ajouté.`
@@ -168,12 +167,11 @@
       return fail(`« ${name} » (${conn.nom}) : ${e.message}`);
     }
     fail('');
-    if ((id || o.demo) && conn.id !== id) $('conn').value = conn.id; // la liste suit le vrai format du fichier
+    if (id && conn.id !== id) $('conn').value = conn.id; // la liste suit le vrai format du fichier
     if (!o.keep) {
       app.step = null;
-      app.demo = o.demo ? { tools: { ...o.demo.tools }, params: {} } : null;
-      if (!o.demo) $('demo').value = '';
     }
+    document.body.classList.remove('empty');
     app.cur = { name, text, conn, job, opt };
     for (const k in job.toolHints || {}) if (!(app.tools()[k] > 0)) app.tools()[k] = job.toolHints[k];
     app.sel = -1;
@@ -217,7 +215,7 @@
 
   /* ---------- Comparaison avec le dessin (STEP) ---------- */
   function openStep(name, text) {
-    if (!app.cur) return;
+    if (!app.cur) return fail("Ouvrir d'abord le programme CNC, puis le dessin STEP à lui comparer.");
     stop();
     $('cmp').disabled = true;
     $('cmp').textContent = 'Comparaison…';
@@ -553,19 +551,8 @@
   );
   $('conn').value = CNC.defaultFormat;
   $('conn').addEventListener('change', () => {
-    if (app.cur && !app.demo) load(app.cur.name, app.cur.text, { opt: app.cur.opt });
+    if (app.cur) load(app.cur.name, app.cur.text, { opt: app.cur.opt });
   });
-  for (const k in CNC.samples)
-    $('demo').append(el('option', { value: k, text: CNC.connectors.find(c => c.id === k).nom }));
-  $('demo').addEventListener('change', e => {
-    if (e.target.value) demo(e.target.value);
-    menu(null);
-  });
-  function demo(k) {
-    const s = CNC.samples[k];
-    load(s.name, s.text, { demo: s, opt: { stock: s.stock, zero: s.zero } });
-    $('demo').value = k;
-  }
   async function readFile(f) {
     if (!f) return;
     const drawing = /\.(stp|step)$/i.test(f.name);
@@ -576,7 +563,7 @@
     else loadBytes(f.name, buf);
   }
   $('cmp').addEventListener('click', () => $('pstep').click());
-  $('open').addEventListener('click', () => (D ? D.open() : $('pick').click()));
+  for (const id of ['open', 'open2']) $(id).addEventListener('click', () => (D ? D.open() : $('pick').click()));
   for (const id of ['pick', 'pstep'])
     $(id).addEventListener('change', e => {
       readFile(e.target.files[0]);
@@ -605,13 +592,8 @@
     D.onFile(f => {
       const near = {};
       for (const k in f.near || {}) near[k] = decode(f.near[k]);
-      loadBytes(f.name, f.data, f.reload, near);
+      loadBytes(f.name, f.data, near);
       if (f.step && app.cur && app.cur.name === f.name && !app.step) openStep(f.step.name, decode(f.step.data));
-    });
-    $('watch').hidden = false;
-    $('watch').addEventListener('click', async () => {
-      const on = await D.watch($('watch').getAttribute('aria-pressed') !== 'true');
-      $('watch').setAttribute('aria-pressed', on);
     });
     D.onUpdate(u => {
       $('upd').hidden = false;
@@ -631,15 +613,14 @@
   const hot = window.claude && window.claude.hot;
   const start = d => {
     if (d && d.text) load(d.name, d.text, { opt: d.opt });
-    else demo('woodwop');
     if (D) D.ready();
   };
   if (hot && hot.snapshot)
     hot.snapshot(() => {
       const c = app.cur;
-      return c && !app.demo && c.text.length < 2e6 ? { name: c.name, text: c.text, opt: c.opt } : {};
+      return c && c.text.length < 2e6 ? { name: c.name, text: c.text, opt: c.opt } : {};
     });
   if (hot && hot.ready) hot.ready(start);
   else start((hot && hot.data) || {});
-  window.VisuCNC = { app, viewer: V, measure, load, demo, openStep, select };
+  window.VisuCNC = { app, viewer: V, measure, load, openStep, select };
 })();

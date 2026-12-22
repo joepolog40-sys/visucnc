@@ -331,6 +331,34 @@ canvas:active {
   overflow-wrap: anywhere;
 }
 
+/* Rien d'ouvert : seule l'invitation est visible */
+#hello {
+  display: none;
+}
+.empty main {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.empty :is(aside, #stage, #bar, #play, #cmp, header #open) {
+  display: none;
+}
+.empty #hello {
+  grid-row: 1 / -1;
+  display: grid;
+  gap: 16px;
+  place-content: center;
+  justify-items: center;
+  padding: 24px;
+  text-align: center;
+}
+#hello p {
+  margin: 0;
+  font-size: 18px;
+}
+#hello small {
+  color: var(--mut);
+  font-size: 13px;
+}
+
 /* ---------- Mesure ---------- */
 #mbox {
   position: absolute;
