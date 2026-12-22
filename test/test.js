@@ -36,4 +36,10 @@ const b=CNC.build(j,{101:16}),m=b.moves.filter(m=>m.op===2&&m.k==='line');assert
 ok('Clamex sur chant',()=>{const f=(y,a,x)=>CNC.connectors[0].parse('[H\nVERSION="4.0"\n<100 \\WerkStck\\\nLA="1000"\nBR="500"\nDI="40"\n<139 \\Komponente\\\nIN="assemblages\\Clamex\\Lamello_4s_45.mpr"\nMNM="Clamex"\nXA="0"\nYA="0"\nKO="0"\nVA="X 300"\nVA="Y '+y+'"\nVA="A 9.5"\nVA="Angle '+(x||90)+'"\nVA="XY_Angle '+a+'"\nVA="P10 0"\nVA="P14 1"\n!\n');
 for(const [y,a,s] of [[0,0,1],[500,180,-1]]){const j=f(y,a),b=CNC.build(j,{}),m=b.moves.find(q=>q.k==='slit');assert(j.ops[0].assumed);near(m.p[1],y,'bord');near(m.u[1],s,'vers le bois');near(m.b[1],y+s*(14-50.2),'centre du disque');near(m.b[2],9.5,'hauteur');near(j.ops[0].depth,14,'profondeur')}
 assert(f(250,0).ops[0].unsupported);assert(f(0,0,45).ops[0].unsupported)});
+(async()=>{require('../app/report.js');const{extract}=require('../tools/signalement.js'),C=CNC.connectors[0],txt=CNC.samples.woodwop.text,raw=new Uint8Array(Buffer.from(txt,'latin1')),job=C.parse(txt),build=CNC.build(job,{}),r=await CNC.report({kind:'Usinage manquant',text:'Il manque la rainure ``` é',name:'pièce é.mpr',raw,file:true,step:2,job,build,tools:{},version:'1.0.5',format:C.nom});
+assert(CNC.reportURL(r.url)&&!r.paste,'tient dans le lien');const b=new URL(r.url).searchParams.get('body'),f=extract(b);assert.equal(f.name,'pièce é.mpr');assert(Buffer.from(raw).equals(f.data),'fichier identique');assert(/étape 3/.test(r.title));
+const q=await CNC.report({kind:'Autre',text:'x',name:'a.mpr',raw,file:false,step:-1,job,build,tools:{}});assert(!extract(q.body)&&/non joint/.test(q.body)&&!/BohrVert/.test(q.body),'fichier non joint');
+const big=(()=>{let x=7;return new Uint8Array(20000).map(()=>32+(x=(x*48271)%2147483647)%90)})(),p=await CNC.report({kind:'Autre',text:'x',name:'gros.mpr',raw:big,file:true,step:-1,tools:{},error:'refusé'});assert(p.paste&&Buffer.from(big).equals(extract(p.body).data),'gros fichier à coller');assert(!CNC.reportURL('https://exemple.ch/?a'));
+n++;console.log('ok  signalement : contenu, fichier identique, choix respecté');
 console.log(n+' tests réussis');
+})().catch(e=>{console.error(e);process.exit(1)});

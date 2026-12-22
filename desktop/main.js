@@ -1,6 +1,6 @@
 /* VisuCNC — application Windows : fenêtre, ouverture et suivi des fichiers, mise à jour automatique. */
 'use strict';
-const { app, BrowserWindow, Menu, dialog, ipcMain, protocol, net, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, protocol, net, shell, clipboard } = require('electron');
 const path = require('path'), fs = require('fs'), { pathToFileURL } = require('url');
 
 const ROOT = path.join(__dirname, '..', 'app');
@@ -69,6 +69,10 @@ ipcMain.handle('open-path', (e, f) => mine(e) && send(f));
 ipcMain.handle('watch', (e, on) => { if (!mine(e)) return false; if (current) fs.unwatchFile(current); watching = !!on; if (watching && current) follow(); return watching; });
 ipcMain.handle('version', () => app.getVersion());
 ipcMain.handle('install', e => { if (mine(e) && updater) updater.quitAndInstall(); });
+/* Signalement : ouvre seulement la page « nouvelle demande » du projet dans le navigateur. */
+const ISSUES = 'https://github.com/joepolog40-sys/visucnc/issues/new?';
+ipcMain.handle('report', (e, u) => { if (!mine(e) || typeof u !== 'string' || !u.startsWith(ISSUES) || u.length > 9000) return false; return shell.openExternal(u).then(() => true, x => { log(x); return false; }); });
+ipcMain.handle('copy', (e, t) => { if (mine(e) && typeof t === 'string' && t.length < 70000) clipboard.writeText(t); });
 ipcMain.on('ready', e => { if (!mine(e)) return; ready = true; if (waiting) { send(waiting); waiting = null; } });
 
 app.on('second-instance', (e, argv) => { if (!win) return; if (win.isMinimized()) win.restore(); win.focus(); const f = fromArgs(argv); if (f) ready ? send(f) : waiting = f; });

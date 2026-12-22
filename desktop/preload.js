@@ -6,6 +6,8 @@ contextBridge.exposeInMainWorld('desktop', {
   watch: on => ipcRenderer.invoke('watch', !!on),
   version: () => ipcRenderer.invoke('version'),
   install: () => ipcRenderer.invoke('install'),
+  report: u => ipcRenderer.invoke('report', String(u)),
+  copy: t => ipcRenderer.invoke('copy', String(t)),
   ready: () => ipcRenderer.send('ready'),
   onFile: f => { ipcRenderer.on('file', (e, d) => f(d)); },
   onUpdate: f => { ipcRenderer.on('update', (e, d) => f(d)); }

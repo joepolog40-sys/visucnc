@@ -23,7 +23,7 @@ button[aria-pressed=true],button[aria-selected=true]{background:var(--ink);color
 <style>
 header{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:10px 16px;background:var(--pan);border-bottom:1px solid var(--line)}
 h1{font-size:19px;line-height:1.1;margin:0;font-weight:700}#file{flex:1 1 200px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#file b{color:var(--ink);font-weight:600}
-header select{width:186px}#upd{flex:1 0 100%;display:flex;gap:12px;align-items:center;background:var(--soft);border-radius:6px;padding:6px 12px}
+header select{width:172px}#upd{flex:1 0 100%;display:flex;gap:12px;align-items:center;background:var(--soft);border-radius:6px;padding:6px 12px}
 </style>
 <header>
   <h1>VisuCNC</h1>
@@ -31,6 +31,7 @@ header select{width:186px}#upd{flex:1 0 100%;display:flex;gap:12px;align-items:c
   <button id="watch" aria-pressed="false" hidden title="Recharge la 3D à chaque nouvel export du même fichier">Suivre le fichier</button>
   <label class="sr" for="conn">Format</label><select id="conn"></select>
   <label class="sr" for="demo">Exemples</label><select id="demo"><option value="">Exemples…</option></select>
+  <button id="rep">Signaler un problème</button>
   <button id="open" class="main">Ouvrir un fichier</button><input id="pick" type="file" hidden>
   <div id="upd" hidden><span id="updt"></span><button id="updb" hidden>Redémarrer et mettre à jour</button></div>
 </header>
@@ -55,7 +56,7 @@ canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab;outlin
     <div class="float" id="views"></div>
     <div class="float" id="opts"><button id="oPath" aria-pressed="true">Trajets</button><button id="oTint" aria-pressed="true">Couleurs par usinage</button><button id="oRaw" aria-pressed="true" hidden>Panneau brut</button><button id="oFol" aria-pressed="false">Suivre l'outil</button><button id="oLow" aria-pressed="false" hidden>Zones sans ventouse</button></div>
     <div id="play"><button id="go" class="main" aria-label="Lire la simulation">Lire</button><div><label class="sr" for="tl">Avancement</label><input id="tl" type="range" min="0" max="1000" value="1000" step="1"></div><div><label class="sr" for="spd">Vitesse</label><select id="spd"><option value=".5">0,5×</option><option value="1" selected>1× (réel)</option><option value="3">3×</option><option value="10">10×</option></select></div></div>
-    <div id="fail" role="alert" hidden><b>Lecture impossible</b><p></p></div>
+    <div id="fail" role="alert" hidden><b>Lecture impossible</b><p></p><button id="repf" style="margin-top:10px">Signaler ce fichier</button></div>
     <div id="drop" hidden>Déposer le fichier CNC ici</div>
   </section>
   <style>
@@ -85,12 +86,28 @@ canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab;outlin
     <p class="note">Aide au contrôle avant usinage. Ventouses, butées et tête de la machine ne sont pas vérifiées.</p>
   </aside>
 </main>
+<style>
+#dlg{width:min(560px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--pan);color:var(--ink);padding:18px 20px}#dlg::backdrop{background:#0008}#dlg h2{font-size:18px;margin:0 0 10px}#dlg label{display:block;font-weight:600;margin:12px 0 4px}#dlg select,#dlg textarea{width:100%}#dlg textarea{font:inherit;color:inherit;background:var(--pan);border:1px solid var(--line);border-radius:6px;padding:8px 10px;min-height:96px;resize:vertical}
+#dlg .ck{display:flex;gap:8px;align-items:flex-start;font-weight:400}#dlg .ck input{margin-top:4px}#dlg .pub{border-left:4px solid var(--warn);background:var(--soft);padding:8px 12px;margin:14px 0 0}#dlg pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.45 Consolas,ui-monospace,monospace;background:var(--soft);padding:10px;border-radius:6px;max-height:220px;overflow:auto}#dlg .act{justify-content:flex-end}
+</style>
+<dialog id="dlg" aria-labelledby="dlgt"><form method="dialog">
+  <h2 id="dlgt">Signaler un problème</h2>
+  <label for="rk">Qu'est-ce qui ne va pas ?</label><select id="rk"></select>
+  <label for="rs">Étape concernée</label><select id="rs"></select>
+  <label for="rt">Que devrait-on voir ?</label><textarea id="rt" maxlength="1500" placeholder="Exemple : il manque la rainure du fond, à 10 mm du bord arrière."></textarea>
+  <label class="ck"><input id="rf" type="checkbox" checked><span id="rfn">Joindre le fichier</span></label>
+  <p class="pub"><b>Visible par tout le monde.</b> Le signalement est publié sur GitHub, avec le fichier et son nom s'il est joint. Décocher le fichier s'il est confidentiel. Un compte GitHub gratuit est nécessaire.</p>
+  <details style="margin-top:10px"><summary>Voir ce qui sera préparé</summary><pre id="rp"></pre></details>
+  <p id="rm" role="status" hidden></p>
+  <div class="act"><button type="button" id="rc">Annuler</button><button type="button" id="rg" class="main">Continuer sur GitHub</button></div>
+</form></dialog>
 <script src="core.js"></script>
 <script src="connectors/woodwop.js"></script>
 <script src="connectors/biesse.js"></script>
 <script src="connectors/scm.js"></script>
 <script src="connectors/gcode.js"></script>
 <script src="samples.js"></script>
+<script src="report.js"></script>
 <script src="viewer.js"></script>
 <script src="ui.js"></script>
 </body>
