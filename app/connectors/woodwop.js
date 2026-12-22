@@ -1,0 +1,207 @@
+/* Connecteur woodWOP (HOMAG / WEEKE), fichiers .mpr texte.
+   Lu : pièce, variables et formules, repères, contours, perçages, fraisages, rainures, poches.
+   Tout autre macro est signalé « non simulé », jamais ignoré en silence. */
+(function () {
+  'use strict';
+  const F = CNC.frame, RAD = Math.PI / 180;
+  const NAMES = { 102: 'Perçage vertical', 103: 'Perçage de chant', 105: 'Fraisage de contour', 109: 'Rainure / sciage', 112: 'Poche', 131: 'Perçage par-dessous', 140: 'Fraisage vectoriel' };
+
+  function blocks(text) {               // découpe en blocs, chacun avec sa ligne et ses paires clé/valeur
+    const out = []; let cur = null, sub = null;
+    text.split(/\r\n|\r|\n/).forEach((raw, i) => {
+      const s = raw.trim(), n = i + 1; let m;
+      if (!s) return;
+      if ((m = s.match(/^\[(H|K|\d+)/i))) { cur = { t: m[1].toUpperCase() === 'H' ? 'head' : m[1].toUpperCase() === 'K' ? 'ko' : 'vars', line: n, kv: [], end: n }; out.push(cur); sub = null; return; }
+      if ((m = s.match(/^\](\d+)/))) { cur = { t: 'contour', id: +m[1], line: n, els: [], kv: [], end: n }; out.push(cur); sub = null; return; }
+      if ((m = s.match(/^<\s*(\d+)\s*\\([^\\]*)\\?/))) {
+        if (+m[1] === 0 && cur && cur.t === 'ko' && !cur.kv.length) { cur.end = n; return; }
+        cur = { t: +m[1] === 0 ? 'ko' : 'macro', id: +m[1], name: m[2].trim(), line: n, kv: [], end: n }; out.push(cur); sub = null; return;
+      }
+      if (s === '!') { cur = null; return; }
+      if (!cur) return;
+      cur.end = n;
+      if (cur.t === 'contour') {
+        if ((m = s.match(/^\$E(\d+)/i))) { sub = { i: +m[1], type: '', kv: {}, line: n }; cur.els.push(sub); return; }
+        if (sub && (m = s.match(/^(KP|KL|KA|KR|KF|KSL|KSA|K[A-Z]*)\s*$/i))) { sub.type = m[1].toUpperCase(); return; }
+        if (sub && (m = s.match(/^([.\p{L}_][\p{L}\p{N}_]*)\s*=\s*(.*)$/u))) sub.kv[m[1]] = m[2].replace(/^"|"$/g, '');
+        return;
+      }
+      if ((m = s.match(/^([^=\s"]+)\s*=\s*"?(.*?)"?\s*$/))) cur.kv.push([m[1], m[2]]);
+    });
+    return out;
+  }
+  const obj = kv => { const o = {}; kv.forEach(([k, v]) => { if (!(k in o)) o[k] = v; }); return o; };
+
+  function parse(text) {
+    const B = blocks(text), job = CNC.newJob(), defs = {}, note = (msg, op, lvl) => job.notes.push({ msg, op, lvl: lvl || 'attention' });
+    B.filter(b => b.t === 'vars').forEach(b => b.kv.forEach(([k, v]) => { if (k !== 'KM') defs[k] = v; }));
+    const head = obj((B.find(b => b.t === 'head') || { kv: [] }).kv);
+    const wb = B.find(b => b.t === 'macro' && b.id === 100), W = wb ? obj(wb.kv) : {};
+    const extra = { _BSX: +head._BSX, _BSY: +head._BSY, _BSZ: +head._BSZ };
+    for (const k in extra) if (!isFinite(extra[k])) delete extra[k];
+    const get = CNC.scope(defs, extra), ev = (v, d) => v === undefined || v === '' ? d : CNC.evaluate(v, get);
+    const L = ev(W.LA, extra._BSX), Br = ev(W.BR, extra._BSY), T = ev(W.DI, extra._BSZ);
+    if (!(L > 0 && Br > 0 && T > 0)) throw new Error('Dimensions de la pièce introuvables (macro WerkStck).');
+    Object.assign(extra, { L, B: Br, D: T, LA: L, BR: Br, DI: T });
+    const fx = ev(W.FNX, 0), fy = ev(W.FNY, 0), rl = ev(W.RL, 0) || +head._RX || 0, rb = ev(W.RB, 0) || +head._RY || 0;
+    job.fin = { x0: 0, y0: 0, x1: L, y1: Br, t: T };
+    job.stock = rl > L + .01 || rb > Br + .01 ? { x0: -fx, y0: -fy, x1: Math.max(rl, L) - fx, y1: Math.max(rb, Br) - fy, t: T } : { ...job.fin };
+    if (head.INCH === '1') note('Programme déclaré en pouces : les valeurs sont affichées telles quelles', undefined, 'erreur');
+    for (const k in defs) { try { job.vars[k] = get(k); } catch (e) { note('Variable « ' + k + ' » : ' + e.message); } }
+
+    // Repères
+    const KO = {}, num = k => { const s = String(k === undefined || k === '' ? '0' : k).trim(); return /^\d+$/.test(s) ? String(+s) : s.toUpperCase(); };
+    KO[0] = F.id(); KO[1] = [-1, 0, 0, L, 0, 1, 0, 0, 0, 0, 1, 0]; KO[2] = [-1, 0, 0, L, 0, -1, 0, Br, 0, 0, 1, 0]; KO[3] = [1, 0, 0, 0, 0, -1, 0, Br, 0, 0, 1, 0];
+    B.filter(b => b.t === 'ko').forEach(b => {
+      const o = obj(b.kv); if (o.NR === undefined) return;
+      try {
+        let m = F.mul(F.mul(F.rotZ(ev(o.D1, 0)), F.rotX(ev(o.KI, 0))), F.rotZ(ev(o.D2, 0)));
+        const sx = ev(o.XF, 1) < 0 ? -1 : 1, sy = ev(o.YF, 1) < 0 ? -1 : 1, sz = ev(o.ZF, 1) < 0 ? -1 : 1;
+        m = F.mul(m, [sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, sz, 0]); m[3] = ev(o.XP, 0); m[7] = ev(o.YP, 0); m[11] = ev(o.ZP, 0);
+        KO[num(o.NR)] = m;
+      } catch (e) { note('Repère ' + o.NR + ' illisible : ' + e.message, undefined, 'erreur'); }
+    });
+    const frame = k => { const m = KO[num(k)]; if (!m) throw new Error('repère ' + k + ' introuvable'); return m; };
+
+    // Contours -> éléments avec leurs points
+    const contours = {};
+    B.filter(b => b.t === 'contour').forEach(b => {
+      const c = { ko: '0', pts: {}, order: [] }; let cur = [0, 0, 0];
+      const E = b.els.map(e => ({ ...e }));
+      const co = (e, k, d) => {
+        const v = e.kv[k];
+        if (v === undefined || v === '') return e.kv['.' + k] !== undefined ? +e.kv['.' + k] : d;
+        try { return v[0] === '@' ? d + CNC.evaluate(v.slice(1), get) : CNC.evaluate(v, get); }
+        catch (x) { if (e.kv['.' + k] !== undefined) return +e.kv['.' + k]; throw x; }
+      };
+      const target = (e, from) => {
+        const kv = e.kv, z = co(e, 'Z', from[2]);
+        if (kv.W !== undefined && kv.X === undefined && kv.Y === undefined && kv['.X'] === undefined && kv.L !== undefined) {
+          const w = ev(kv.W) * RAD, l = ev(kv.L); return [from[0] + l * Math.cos(w), from[1] + l * Math.sin(w), z];
+        }
+        return [co(e, 'X', from[0]), co(e, 'Y', from[1]), z];
+      };
+      try {
+        E.forEach((e, i) => {
+          if (e.type === 'KP') { cur = [co(e, 'X', 0), co(e, 'Y', 0), co(e, 'Z', 0)]; if (e.kv.KO !== undefined || e.kv['.KO'] !== undefined) c.ko = e.kv.KO !== undefined ? e.kv.KO : e.kv['.KO']; c.pts[e.i] = [cur.slice()]; }
+          else if (e.type === 'KL' || e.type === 'KSL') { const q = target(e, cur); c.pts[e.i] = [q]; cur = q; }
+          else if (e.type === 'KA' || e.type === 'KSA') {
+            const q = target(e, cur), ds = Math.round(co(e, 'DS', 0)), ccw = ds % 2 === 1; let ce = null;
+            if (e.kv.R !== undefined && e.kv.R !== '') ce = CNC.centerFromR(cur, q, co(e, 'R', 0), ccw, ds >= 2);
+            else if (e.kv.I !== undefined || e.kv['.I'] !== undefined) ce = [co(e, 'I', cur[0]), co(e, 'J', cur[1])];
+            if (!ce) throw new Error('arc $E' + e.i + ' sans rayon ni centre utilisable');
+            c.pts[e.i] = CNC.arc(cur, q, ce, ccw, true); cur = q;
+          } else if (e.type === 'KR' || e.type === 'KF') {
+            const nx = E[i + 1], v = co(e, 'R', NaN), f = isFinite(v) ? v : co(e, 'F', co(e, 'L', NaN));
+            const prev = i ? c.pts[E[i - 1].i] : null, before = i > 1 ? c.pts[E[i - 2].i].slice(-1)[0] : null;
+            if (!nx || nx.type !== 'KL' || !before || !prev || prev.length > 1 || !isFinite(f)) { c.pts[e.i] = [cur.slice()]; if (f !== 0) note('Contour ' + b.id + ', $E' + e.i + ' : ' + (e.type === 'KR' ? 'arrondi' : 'chanfrein') + ' non reproduit, angle laissé vif'); }
+            else {
+              const q = target(nx, cur), u = [before[0] - cur[0], before[1] - cur[1]], w = [q[0] - cur[0], q[1] - cur[1]], lu = Math.hypot(...u), lw = Math.hypot(...w);
+              const a = Math.acos(Math.max(-1, Math.min(1, (u[0] * w[0] + u[1] * w[1]) / lu / lw))), d = e.type === 'KR' ? f / Math.tan(a / 2) : f;
+              if (!(d > 0) || Math.abs(a - Math.PI) < 1e-3) c.pts[e.i] = [cur.slice()];
+              else {
+                if (d > lu + .001 || d > lw + .001) note('Contour ' + b.id + ', $E' + e.i + ' : arrondi trop grand pour les côtés voisins', undefined, 'erreur');
+                const s = [cur[0] + u[0] / lu * d, cur[1] + u[1] / lu * d, cur[2]], t = [cur[0] + w[0] / lw * d, cur[1] + w[1] / lw * d, cur[2]];
+                prev[prev.length - 1] = s;
+                const ccw = -u[0] * w[1] + u[1] * w[0] > 0;
+                c.pts[e.i] = e.type === 'KR' ? CNC.arc(s, t, CNC.centerFromR(s, t, f, ccw, false), ccw) : [t]; cur = t;
+              }
+            }
+          } else { note('Contour ' + b.id + ', $E' + e.i + ' : élément « ' + (e.type || '?') + ' » non lu', undefined, 'erreur'); c.pts[e.i] = [cur.slice()]; }
+          c.order.push(e.i);
+        });
+        contours[b.id] = c; c.line = b.line; c.end = b.end;
+      } catch (e) { note('Contour ' + b.id + ' illisible : ' + e.message, undefined, 'erreur'); }
+    });
+    const cut = (EA, EE) => {
+      const a = String(EA).split(':'), z = String(EE).split(':'), c = contours[+a[0]];
+      if (!c) throw new Error('contour ' + a[0] + ' introuvable');
+      const i = c.order.indexOf(Math.round(ev(a[1], 0))), j = c.order.indexOf(Math.round(ev(z[1], c.order[c.order.length - 1])));
+      if (i < 0 || j < 0) throw new Error('élément ' + (i < 0 ? EA : EE) + ' introuvable');
+      const pts = [];
+      if (i <= j) { pts.push(c.pts[c.order[i]].slice(-1)[0]); for (let k = i + 1; k <= j; k++) pts.push(...c.pts[c.order[k]]); }
+      else {                                                       // contour repris en boucle
+        pts.push(c.pts[c.order[i]].slice(-1)[0]);
+        for (let k = i + 1; k < c.order.length; k++) pts.push(...c.pts[c.order[k]]);
+        for (let k = 1; k <= j; k++) pts.push(...c.pts[c.order[k]]);
+      }
+      return { c, pts };
+    };
+
+    B.filter(b => b.t === 'macro').forEach(b => {
+      const o = obj(b.kv);
+      if (b.id === 100) return;
+      if (b.id === 101) { if (o.KM) job.title = job.title || o.KM; return; }
+      const oi = job.ops.length, op = { name: NAMES[b.id] || b.name || 'Macro ' + b.id, macro: '<' + b.id + ' ' + b.name, line: b.line, end: b.end, geo: [], tool: '', kind: 'autre' };
+      job.ops.push(op);
+      if (o.MNM && NAMES[b.id]) op.sub = o.MNM;
+      try {
+        const cond = o['??'];
+        if ((o.EN !== undefined && o.EN !== '' && !ev(o.EN, 1)) || (cond !== undefined && cond !== '' && !ev(cond, 1))) { op.off = true; }
+        const pickTool = () => { const t = o.TNO !== undefined && o.TNO !== '' ? o.TNO : o.T_; if (t === undefined || t === '') return ''; try { return String(ev(t)); } catch (e) { return String(t); } };
+        op.tool = pickTool();
+        const row = m => {                                           // rangée de perçages AN x AB
+          const n = Math.max(1, Math.round(ev(o.AN, 1))), ab = ev(o.AB, 32), xr = o.XR, yr = o.YR; let d;
+          if ((xr !== undefined && xr !== '') || (yr !== undefined && yr !== '')) d = [ev(xr, 0), ev(yr, 0), 0]; else d = m || [1, 0, 0];
+          if (!m && o.WI !== undefined && o.WI !== '' && ev(o.WI, 0)) d = [Math.cos(ev(o.WI) * RAD), Math.sin(ev(o.WI) * RAD), 0];
+          const l = Math.hypot(...d) || 1, mid = Math.round(ev(o.MI, 0)) === 1 ? (n - 1) / 2 : 0;
+          return Array.from({ length: n }, (_, k) => d.map(v => v / l * (k - mid) * ab));
+        };
+        if (b.id === 102 || b.id === 131) {
+          op.kind = 'percage';
+          const M = frame(o.KO), dia = ev(o.DU, 0), under = b.id === 131 || /U$/i.test(o.BM || ''), thr = /^(LSL|SSS)/i.test(o.BM || '');
+          const z = under ? 0 : ev(o.ZA, T);
+          if (!dia && !op.tool) throw new Error('ni diamètre ni outil');
+          row().forEach(q => op.geo.push({ k: 'hole', p: F.pt(M, [ev(o.XA) + q[0], ev(o.YA) + q[1], z]), dir: F.dir(M, [0, 0, under ? 1 : -1]), depth: ev(o.TI, thr ? T : NaN), dia, through: thr && F.flat(M) }));
+          op.info = (thr ? 'débouchant' : 'prof. ' + ev(o.TI)) + (under ? ', par-dessous' : '');
+        } else if (b.id === 103) {
+          op.kind = 'chant';
+          const M = frame(o.KO), dia = ev(o.DU, 0), bm = (o.BM || 'XP').toUpperCase(), w = ev(o.WI, 0) * RAD;
+          const d = { XP: [1, 0, 0], XM: [-1, 0, 0], YP: [0, 1, 0], YM: [0, -1, 0], C: [Math.cos(w), Math.sin(w), 0] }[bm];
+          if (!d) throw new Error('sens BM="' + o.BM + '" non reconnu');
+          if (!dia && !op.tool) throw new Error('ni diamètre ni outil');
+          row([Math.abs(d[1]), Math.abs(d[0]), 0]).forEach(q => op.geo.push({ k: 'hole', p: F.pt(M, [ev(o.XA) + q[0], ev(o.YA) + q[1], ev(o.ZA, T / 2)]), dir: F.dir(M, d), depth: ev(o.TI), dia }));
+          op.info = 'sens ' + bm + ', prof. ' + ev(o.TI);
+        } else if (b.id === 105 || b.id === 140) {
+          op.kind = 'fraisage';
+          const { c, pts } = cut(o.EA, o.EE), M = frame(c.ko);
+          if (!F.flat(M)) throw new Error('contour dans un plan incliné');
+          const za = b.id === 140 ? o.ZM : o.ZA, rel = za === undefined || za === '' || String(za)[0] === '@', zv = rel ? ev(String(za || '@0').slice(1), 0) : ev(za);
+          const rk = String(o.RK || 'NOWRK').toUpperCase(), s = /^(WRKL|WRK|1)$/.test(rk) ? 1 : /^(WRKR|2)$/.test(rk) ? -1 : 0, det = F.det2(M) < 0 ? -1 : 1;
+          const local = pts.map(p => [p[0], p[1], rel ? p[2] + zv : zv]);
+          op.geo.push({ k: 'path', pts: local.map(p => F.pt(M, p)), comp: s * det });
+          op.info = (s ? 'correction ' + (s > 0 ? 'gauche' : 'droite') : 'sans correction') + ', contour ' + String(o.EA).split(':')[0]; op.extra = [c.line, c.end];
+          if (b.id === 140) note('Fraisage vectoriel : simulé avec un outil vertical, l\'inclinaison éventuelle n\'est pas reproduite', oi);
+          if (s && det < 0) note('Correction de rayon dans un repère en miroir : vérifier le côté de l\'outil dans woodWOP', oi);
+        } else if (b.id === 109) {
+          op.kind = 'rainure';
+          const M = frame(o.KO), a = F.pt(M, [ev(o.XA), ev(o.YA), 0]), e = F.pt(M, [ev(o.XE), ev(o.YE), 0]), nb = ev(o.NB, NaN), l = Math.hypot(e[0] - a[0], e[1] - a[1]);
+          if (!F.flat(M)) throw new Error('rainure dans un plan incliné');
+          if (!(nb > 0)) throw new Error('largeur NB absente');
+          if (!(l > 0)) throw new Error('longueur nulle');
+          const rk = String(o.RK || 'NOWRK').toUpperCase(), s = (/^(WRKL|WRK|1)$/.test(rk) ? 1 : /^(WRKR|2)$/.test(rk) ? -1 : 0) * (F.det2(M) < 0 ? -1 : 1);
+          const u = [(e[0] - a[0]) / l, (e[1] - a[1]) / l], n = [-u[1], u[0]], lo = s * nb / 2 - nb / 2, hi = s * nb / 2 + nb / 2;
+          const z = o.Z_ !== undefined && o.Z_ !== '' ? ev(o.Z_) : T - ev(o.TI);
+          op.geo.push({ k: 'area', z, dia: nb, poly: [[a[0] + n[0] * lo, a[1] + n[1] * lo], [e[0] + n[0] * lo, e[1] + n[1] * lo], [e[0] + n[0] * hi, e[1] + n[1] * hi], [a[0] + n[0] * hi, a[1] + n[1] * hi]] });
+          op.info = 'largeur ' + nb + ', prof. ' + Math.round((T - z) * 100) / 100;
+        } else if (b.id === 112) {
+          op.kind = 'poche';
+          const M = frame(o.KO); if (!F.flat(M)) throw new Error('poche dans un plan incliné');
+          const poly = CNC.roundRect(ev(o.XA), ev(o.YA), ev(o.LA), ev(o.BR), ev(o.RD, 0), ev(o.WI, 0)).map(p => F.pt(M, [p[0], p[1], 0]));
+          op.geo.push({ k: 'area', z: ev(o.ZA, T) - ev(o.TI), poly });
+          op.info = ev(o.LA) + ' × ' + ev(o.BR) + ', prof. ' + ev(o.TI);
+        } else {
+          op.unsupported = true;
+          if (b.id === 139) note('Composant « ' + (o.IN || o.KM || '?') + ' » : ses usinages sont dans un autre fichier et ne sont pas simulés', oi, 'erreur');
+          else note('Macro ' + op.macro + ' non simulée : ses usinages n\'apparaissent pas en 3D', oi, 'erreur');
+        }
+        for (const g of op.geo) if ((g.pts || g.poly || [[...g.p, g.depth]]).some(p => p.some(v => !isFinite(v)))) throw new Error('une coordonnée manque');
+      } catch (e) { op.geo = []; op.unsupported = true; note(op.name + ' non simulé : ' + e.message, oi, 'erreur'); }
+    });
+    return job;
+  }
+  CNC.register({
+    id: 'woodwop', nom: 'woodWOP (Homag, Weeke)', ext: ['mpr'], etat: 'Principal', parse,
+    detect: (t, n) => /<\s*100\s*\\/.test(t) ? 1 : /^\s*\[H/m.test(t) && /VERSION=/.test(t) ? .8 : /\.mprx?e?$/i.test(n) ? .3 : 0
+  });
+})();
