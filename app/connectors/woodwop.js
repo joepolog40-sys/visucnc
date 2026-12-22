@@ -152,7 +152,7 @@
       op.missing = file;
       if (/^format_r\.mpr$/i.test(file)) {                  // nom courant de mise au format rectangulaire : tour supposé
         const z = va.ZMass !== undefined ? va.ZMass : -1; op.name = 'Mise au format'; op.kind = 'fraisage'; op.assumed = true; op.tool = va.Werkzeug !== undefined ? String(va.Werkzeug) : '';
-        op.geo.push({ k: 'path', pts: [[L / 2, 0, z], [L, 0, z], [L, Br, z], [0, Br, z], [0, 0, z], [L / 2, 0, z]], comp: -1 }); op.info = 'passage supposé, Z ' + z;
+        op.geo.push({ k: 'path', pts: [[L / 2, 0, z], [L, 0, z], [L, Br, z], [0, Br, z], [0, 0, z], [L / 2, 0, z]], comp: -1, lead: { a: 'TAN', e: 'TAN' } }); op.info = 'passage supposé, Z ' + z;
         note('Passage SUPPOSÉ : le vrai trajet est dans « ' + file + ' ». Départ, sens et entrée de l\'outil inventés. Ajouter ce fichier dans « Outils »', oi); return;
       }
       op.unsupported = true; note('Composant « ' + (file || '?') + ' » : ses usinages sont dans un autre fichier. L\'ajouter dans « Outils » pour les voir', oi, 'erreur');
@@ -170,6 +170,8 @@
         if ((o.EN !== undefined && o.EN !== '' && !ev(o.EN, 1)) || (cond !== undefined && cond !== '' && !ev(cond, 1))) { op.off = true; }
         const pickTool = () => { const t = o.TNO !== undefined && o.TNO !== '' ? o.TNO : o.T_; if (t === undefined || t === '') return ''; try { return String(ev(t)); } catch (e) { return String(t); } };
         op.tool = pickTool();
+        // Avance F_ en m/min (certains exports l'écrivent en mm/min). Rotation S_ : niveau 0, 1, 2 pour les perçages, tr/min ailleurs. « STANDARD » = base d'outils de la machine.
+        { const n = v => { try { return ev(v, 0) || 0; } catch (e) { return 0; } }, S = o.S_ !== undefined ? o.S_ : o.S, f = n(o.F_), drill = b.id === 102 || b.id === 103 || b.id === 131; op.feed = f > 100 ? f / 1000 : f; if (n(S) >= 500) op.rpm = n(S); else if (drill && /^\s*[012]\s*$/.test(S || '')) op.spin = ['lente', 'normale', 'rapide'][+S]; }
         const row = m => {                                           // rangée de perçages AN x AB
           const n = Math.max(1, Math.round(ev(o.AN, 1))), ab = ev(o.AB, 32), xr = o.XR, yr = o.YR; let d;
           if ((xr !== undefined && xr !== '') || (yr !== undefined && yr !== '')) d = [ev(xr, 0), ev(yr, 0), 0]; else d = m || [1, 0, 0];
@@ -199,7 +201,7 @@
           const za = b.id === 140 ? o.ZM : o.ZA, rel = za === undefined || za === '' || String(za)[0] === '@', zv = rel ? ev(String(za || '@0').slice(1), 0) : ev(za);
           const rk = String(o.RK || 'NOWRK').toUpperCase(), s = /^(WRKL|WRK|1)$/.test(rk) ? 1 : /^(WRKR|2)$/.test(rk) ? -1 : 0, det = F.det2(M) < 0 ? -1 : 1;
           const local = pts.map(p => [p[0], p[1], rel ? p[2] + zv : zv]);
-          op.geo.push({ k: 'path', pts: local.map(p => F.pt(M, p)), comp: s * det });
+          op.geo.push({ k: 'path', pts: local.map(p => F.pt(M, p)), comp: s * det, lead: b.id === 105 && s ? { a: String(o.MDA || '').slice(0, 3).toUpperCase(), e: String(o.MDE || '').slice(0, 3).toUpperCase() } : null });
           op.info = (s ? 'correction ' + (s > 0 ? 'gauche' : 'droite') : 'sans correction') + ', contour ' + String(o.EA).split(':')[0]; op.extra = [c.line, c.end];
           if (b.id === 140) note('Fraisage vectoriel : simulé avec un outil vertical, l\'inclinaison éventuelle n\'est pas reproduite', oi);
           if (s && det < 0) note('Correction de rayon dans un repère en miroir : vérifier le côté de l\'outil dans woodWOP', oi);

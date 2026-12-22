@@ -4,14 +4,14 @@
   function parse(text, opt) {
     opt = opt || {};
     const job = CNC.newJob(), note = (msg, op, lvl) => job.notes.push({ msg, op, lvl: lvl || 'attention' }), lines = text.split(/\r\n|\r|\n/);
-    let p = [0, 0, NaN], abs = true, k = 1, g = 0, tool = '', cyc = null, comp = 0, absIJ = false, R = 0; const segs = [], seen = {}, once = (c, m, l) => { if (!seen[c]) { seen[c] = 1; note(m, undefined, l); } };
+    let fr = 0, sp = 0, p = [0, 0, NaN], abs = true, k = 1, g = 0, tool = '', cyc = null, comp = 0, absIJ = false, R = 0; const segs = [], seen = {}, once = (c, m, l) => { if (!seen[c]) { seen[c] = 1; note(m, undefined, l); } };
     job.toolHints = {};
     lines.forEach((raw, li) => {
       const cm = (raw.match(/\(([^)]*)\)|;(.*)$/) || []).slice(1).join(' '), s = raw.replace(/\([^)]*\)/g, ' ').replace(/;.*$/, '').toUpperCase(), n = li + 1;
       if (/^\s*[%/:O]/.test(s)) return;
       if (/[#=\[]|\bGOTO\b|\bWHILE\b/.test(s)) { once('var', 'Variables ou boucles (ligne ' + n + ') : elles ne sont pas exécutées', 'erreur'); return; }
       const w = {}, G = []; for (const m of s.matchAll(/([A-Z])\s*([-+]?(?:\d+\.?\d*|\.\d+))/g)) { if (m[1] === 'G') G.push(+m[2]); else w[m[1]] = +m[2]; }
-      if (w.T !== undefined) tool = String(w.T);
+      if (w.T !== undefined) tool = String(w.T); if (w.S > 0) sp = w.S; if (w.F > 0) fr = w.F * k / 1000;
       const hd = cm.match(/(?:\bD|Ø|DIA(?:M|METRE|METER)?)\s*[=:.]?\s*(\d+(?:[.,]\d+)?)/i); if (hd && tool) job.toolHints[tool] = parseFloat(hd[1].replace(',', '.'));
       let dwell = false;
       for (const c of G) {
@@ -28,16 +28,16 @@
       if (cyc) {
         if (w.X === undefined && w.Y === undefined && w.Z === undefined) return;
         if (w.R !== undefined) R = w.R * k; if (w.Z !== undefined) cyc.z = w.Z * k;
-        const q = [nx('X', 0), nx('Y', 1), p[2]]; segs.push({ t: 'drill', p: [q[0], q[1], R], z: cyc.z, tool, n }); p = q; return;
+        const q = [nx('X', 0), nx('Y', 1), p[2]]; segs.push({ t: 'drill', p: [q[0], q[1], R], z: cyc.z, tool, n, fr, sp }); p = q; return;
       }
       if (w.X === undefined && w.Y === undefined && w.Z === undefined && !(g > 1 && (w.I !== undefined || w.J !== undefined))) return;
       const q = [nx('X', 0), nx('Y', 1), nx('Z', 2)];
-      if (g < 2) segs.push({ t: g ? 'cut' : 'rapid', pts: [p, q], tool, n, comp });
+      if (g < 2) segs.push({ t: g ? 'cut' : 'rapid', pts: [p, q], tool, n, comp, fr, sp });
       else {
         const ccw = g === 3; let c;
         if (w.R !== undefined) c = CNC.centerFromR(p, q, w.R * k, ccw, w.R < 0);
         else c = absIJ ? [(w.I || 0) * k, (w.J || 0) * k] : [p[0] + (w.I || 0) * k, p[1] + (w.J || 0) * k];
-        if (!c) once('arc', 'Arc illisible à la ligne ' + n, 'erreur'); else segs.push({ t: 'cut', pts: [p, ...CNC.arc(p, q, c, ccw, true)], tool, n, comp });
+        if (!c) once('arc', 'Arc illisible à la ligne ' + n, 'erreur'); else segs.push({ t: 'cut', pts: [p, ...CNC.arc(p, q, c, ccw, true)], tool, n, comp, fr, sp });
       }
       p = q;
     });
@@ -53,7 +53,7 @@
     let op = null, S = job.stock; const up = q => [q[0], q[1], (isFinite(q[2]) ? q[2] : 1e3) + dz], inS = q => q[0] > S.x0 && q[0] < S.x1 && q[1] > S.y0 && q[1] < S.y1;
     let high = isFinite(p[2]);
     segs.forEach(s => {
-      if (s.t === 'drill') { job.ops.push({ name: 'Cycle de perçage', macro: 'G81-G83', line: s.n, end: s.n, tool: s.tool, kind: 'percage', geo: [{ k: 'hole', p: [s.p[0], s.p[1], T], dir: [0, 0, -1], depth: T - (s.z + dz) }], info: 'fond Z ' + s.z }); op = null; return; }
+      if (s.t === 'drill') { job.ops.push({ name: 'Cycle de perçage', macro: 'G81-G83', line: s.n, end: s.n, tool: s.tool, feed: s.fr, rpm: s.sp, kind: 'percage', geo: [{ k: 'hole', p: [s.p[0], s.p[1], T], dir: [0, 0, -1], depth: T - (s.z + dz) }], info: 'fond Z ' + s.z }); op = null; return; }
       const pts = s.pts.map(up);
       if (s.t === 'rapid') {
         op = null; if (!isFinite(s.pts[0][2]) || !isFinite(s.pts[1][2])) return;
@@ -62,8 +62,8 @@
         return;
       }
       if (!isFinite(s.pts[0][2]) && high) pts[0][2] = pts[pts.length - 1][2];
-      if (op && op.tool === s.tool) { op.geo[0].pts.push(...pts.slice(1)); op.end = s.n; }
-      else { op = { name: 'Fraisage', macro: 'G1/G2/G3', line: s.n, end: s.n, tool: s.tool, kind: 'fraisage', geo: [{ k: 'path', pts, comp: 0 }] }; job.ops.push(op); }
+      if (op && op.tool === s.tool && op.rpm === s.sp) { op.geo[0].pts.push(...pts.slice(1)); op.end = s.n; op.feed = Math.max(op.feed, s.fr); }
+      else { op = { name: 'Fraisage', macro: 'G1/G2/G3', line: s.n, end: s.n, tool: s.tool, feed: s.fr, rpm: s.sp, kind: 'fraisage', geo: [{ k: 'path', pts, comp: 0 }] }; job.ops.push(op); }
     });
     job.ops = job.ops.filter(o => o.kind !== 'fraisage' || o.geo[0].pts.some(q => q[2] < T + 50));
     job.ops.forEach(o => { if (o.kind === 'fraisage') o.info = 'fond Z ' + Math.round((o.geo[0].pts.reduce((a, q) => Math.min(a, q[2]), 1e9) - dz) * 100) / 100; });

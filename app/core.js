@@ -160,9 +160,13 @@
 
   /* ---------- Du job aux mouvements simulés + contrôles ----------
      tools : { 'numéro': diamètre }.  Mouvement : { op, k:'line'|'area'|'cyl', face:'top'|'bottom', a, b, r, poly, z0, dur } */
-  CNC.build = function (job, tools) {
-    const S = job.stock, T = S.t, moves = [], checks = [], unknown = new Set(), F = v => (Math.round(v * 100) / 100).toString().replace('.', ',');
-    const say = (lvl, op, msg) => { const d = checks.find(c => c.op === op && c.base === msg); if (d) { d.n++; d.msg = msg + ' (×' + d.n + ')'; } else checks.push({ lvl, op, msg, base: msg, n: 1 }); };
+  /* params : { clé d'outil: { f: avance m/min, s: tr/min, l: longueur utile mm } }. Le fichier prime, puis la table, puis une estimation. */
+  const FEED = { percage: 2.5, chant: 2.5, fraisage: 6, rainure: 8, poche: 4 };
+  CNC.toolKey = op => op.tool ? String(op.tool) : op.geo[0] && op.geo[0].dia > 0 ? (op.kind === 'chant' ? 'Mèche de chant Ø' : 'Mèche Ø') + op.geo[0].dia : '';
+  CNC.cutting = (op, params) => { const q = (params || {})[CNC.toolKey(op)] || {}, pick = (a, b, c) => a > 0 ? [a, 'fichier'] : b > 0 ? [b, 'table'] : [c, 'estimé']; const f = pick(op.feed, q.f, FEED[op.kind] || 5), r = pick(op.rpm, q.s, 0); return { feed: f[0], feedSrc: f[1], rpm: r[0], rpmSrc: r[1], len: q.l > 0 ? q.l : 0 }; };
+  CNC.build = function (job, tools, params) {
+    const S = job.stock, T = S.t, moves = [], checks = [], unknown = new Set(), noDia = new Map(), F = v => (Math.round(v * 100) / 100).toString().replace('.', ',');
+    const say = (lvl, op, msg, p) => { const d = checks.find(c => c.op === op && c.base === msg); if (d) { d.n++; d.msg = msg + ' (×' + d.n + ')'; } else checks.push({ lvl, op, msg, base: msg, n: 1, p }); };
     job.notes.forEach(n => say(n.lvl || 'attention', n.op === undefined ? -1 : n.op, n.msg));
     const inside = (x, y, m) => x >= S.x0 - m && x <= S.x1 + m && y >= S.y0 - m && y <= S.y1 + m;
     // Trajets hors matière entre les usinages, au-dessus du panneau ou devant le chant
@@ -170,12 +174,12 @@
     const go = (oi, u, p, r) => {                          // u = sens de travail de l'outil, p = point d'entrée
       const w = p.map((v, i) => v - u[i] * SAFE), same = head && head[0] * u[0] + head[1] * u[1] + head[2] * u[2] > .99;
       const add = (a, b, dur, note) => moves.push({ op: oi, k: 'move', u, face: u[2] > .5 ? 'bottom' : 'top', a, b, r, dur, lead: true, note });
-      if (same && pos) { const l = Math.hypot(w[0] - pos[0], w[1] - pos[1], w[2] - pos[2]); if (l > .01) add(pos, w, Math.min(1.2, .12 + l / 900), 'déplacement'); } else add(w, w, .35, 'changement d\'outil ou de face');
+      if (same && pos) { const l = Math.hypot(w[0] - pos[0], w[1] - pos[1], w[2] - pos[2]); if (l > .01) add(pos, w, .12 + l / 900, 'déplacement rapide'); } else add(w, w, .35, 'changement d\'outil ou de face');
       add(w, p.slice(), .15, 'approche'); head = u;
     };
     const back = (oi, u, p, r) => { const w = p.map((v, i) => Math.abs(u[i]) > .5 ? 0 : v); for (let i = 0; i < 3; i++) if (Math.abs(u[i]) > .5) w[i] = back.top[i] - u[i] * SAFE; moves.push({ op: oi, k: 'move', u, face: u[2] > .5 ? 'bottom' : 'top', a: p.slice(), b: w, r, dur: .15, lead: true, note: 'dégagement' }); pos = w; };
     job.ops.forEach((op, oi) => {
-      op.first = moves.length;
+      op.first = moves.length; const K = op.cutting = CNC.cutting(op, params), tm = (l, f) => Math.max(1e-3, l * .06 / (f || K.feed)), DIP = Math.min(K.feed, 2);
       const diaOf = g => {
         if (g.dia > 0) return g.dia;
         const d = op.tool !== undefined && op.tool !== '' ? tools[op.tool] : 0;
@@ -191,7 +195,7 @@
           if (Math.abs(u[2]) > .9999) {
             const top = u[2] < 0, zEnd = g.through ? (top ? -1 : T + 1) : end[2];
             const tag = op.geo.length > 1 ? 'trou ' + (op.geo.indexOf(g) + 1) + '/' + op.geo.length : 'perçage'; back.top = g.p; go(oi, u, g.p, d / 2);
-            moves.push({ op: oi, k: 'line', face: top ? 'top' : 'bottom', a: [g.p[0], g.p[1], g.p[2]], b: [g.p[0], g.p[1], zEnd], r: d / 2, dur: .35 + g.depth / 60, note: tag }); back(oi, u, [g.p[0], g.p[1], zEnd], d / 2);
+            moves.push({ op: oi, k: 'line', face: top ? 'top' : 'bottom', a: [g.p[0], g.p[1], g.p[2]], b: [g.p[0], g.p[1], zEnd], r: d / 2, dur: Math.max(.1, tm(g.depth)), note: tag }); back(oi, u, [g.p[0], g.p[1], zEnd], d / 2);
             if (!inside(g.p[0], g.p[1], 0)) say('erreur', oi, 'Perçage hors du panneau (X ' + F(g.p[0]) + ', Y ' + F(g.p[1]) + ')');
             else if (!inside(g.p[0], g.p[1], -d / 2)) say('attention', oi, 'Perçage Ø' + F(d) + ' à cheval sur le bord du panneau');
             if (!g.through) {
@@ -201,7 +205,7 @@
             }
           } else {
             back.top = g.p; go(oi, u, g.p, d / 2);
-            moves.push({ op: oi, k: 'cyl', a: g.p.slice(), b: end, u, r: d / 2, dur: .35 + g.depth / 60, note: op.geo.length > 1 ? 'trou ' + (op.geo.indexOf(g) + 1) + '/' + op.geo.length : 'perçage' });
+            moves.push({ op: oi, k: 'cyl', a: g.p.slice(), b: end, u, r: d / 2, dur: Math.max(.1, tm(g.depth)), note: op.geo.length > 1 ? 'trou ' + (op.geo.indexOf(g) + 1) + '/' + op.geo.length : 'perçage' });
             { const w = g.p.map((v, i) => v - u[i] * SAFE); moves.push({ op: oi, k: 'move', u, a: end, b: w, r: d / 2, dur: .2, lead: true, note: 'dégagement' }); pos = w; }
             if (Math.abs(u[2]) < 1e-4) {
               const lo = g.p[2] - d / 2, hi = T - g.p[2] - d / 2;
@@ -216,17 +220,22 @@
           if (g.comp) {
             const o = CNC.offset(pts, d / 2, g.comp); pts = o.pts;
             if (o.bad) say('erreur', oi, 'Un angle ou un rayon intérieur est plus petit que l\'outil Ø' + F(d));
+            if (g.lead) {                                  // entrée et sortie par le côté de l'outil, hors de la pièce finie
+              const R = d / 2 + 5, n = pts.length, U = (a, b) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; }, u = U(pts[0], pts[1]), v = U(pts[n - 2], pts[n - 1]);
+              const arc = (p, w, m, dir) => { const nx = -w[1] * g.comp, ny = w[0] * g.comp, o = []; for (let k = 8; k > 0; k--) { const q = k * Math.PI / 16, t = m === 'TAN' ? R * Math.sin(q) : 0, h = m === 'TAN' ? R * (1 - Math.cos(q)) : R * k / 8; o.push([p[0] + nx * h + dir * w[0] * t, p[1] + ny * h + dir * w[1] * t, p[2]]); } return o; };
+              const inn = /^(TAN|SEI)$/.test(g.lead.a) ? arc(pts[0], u, g.lead.a, -1) : [], out = /^(TAN|SEI)$/.test(g.lead.e) ? arc(pts[n - 1], v, g.lead.e, 1).reverse() : []; g.leadIn = inn.length; g.leadOut = out.length; pts = [...inn, ...pts, ...out];
+            }
           }
           let low = Infinity, len = 0, touch = false;
           const face = g.face || 'top';
           const deep = z => face === 'top' ? z : T - z;
           const ax = [0, 0, face === 'top' ? -1 : 1], in0 = [pts[0][0], pts[0][1], face === 'top' ? Math.max(T, pts[0][2]) : Math.min(0, pts[0][2])]; back.top = in0; go(oi, ax, in0, d / 2);
-          moves.push({ op: oi, k: 'line', face, a: in0, b: pts[0], r: d / 2, dur: .35, lead: true, note: 'plongée' });
+          moves.push({ op: oi, k: 'line', face, a: in0, b: pts[0], r: d / 2, dur: tm(Math.abs(in0[2] - pts[0][2]), DIP), lead: true, note: 'plongée' });
           for (let i = 0; i < pts.length; i++) {
             low = Math.min(low, deep(pts[i][2])); if (inside(pts[i][0], pts[i][1], d / 2)) touch = true;
             if (i) {
               const l = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1], pts[i][2] - pts[i - 1][2]); len += l;
-              if (l > 1e-7) moves.push({ op: oi, k: 'line', face, a: pts[i - 1], b: pts[i], r: d / 2, dur: l / 200, note: 'fraisage · Z ' + F(pts[i][2]) });
+              if (l > 1e-7) moves.push({ op: oi, k: 'line', face, a: pts[i - 1], b: pts[i], r: d / 2, dur: tm(l), note: (i <= (g.leadIn || 0) ? 'entrée' : i >= pts.length - (g.leadOut || 0) ? 'sortie' : 'fraisage') + ' · Z ' + F(pts[i][2]) });
               if (!touch && g.pts.length === 2) touch = CNC.crosses(pts[i - 1], pts[i], S);
             }
           }
@@ -246,14 +255,14 @@ const top = face === 'top' ? T : 0, ax = [0, 0, face === 'top' ? -1 : 1];
             for (const s of run) {
               const P = s.pts.map(p => [p[0], p[1], s.z]);
               if (!at) { const e = [P[0][0], P[0][1], top]; go(oi, ax, e, d / 2); at = e; }
-              for (const p of P) { const l = Math.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]); if (l < 1e-6) continue; const up = s.pass !== pass && pass > 0 && Math.hypot(p[0] - at[0], p[1] - at[1]) > .01; if (up) { back(oi, ax, at, d / 2); const e = [p[0], p[1], top]; go(oi, ax, e, d / 2); at = e; } pass = s.pass; const q = Math.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]); moves.push({ op: oi, k: 'line', face, a: at, b: p, r: d / 2, dur: Math.max(.02, q / (Math.abs(p[2] - at[2]) > .01 ? 25 : 90)), note: s.note }); at = p; }
+              for (const p of P) { const l = Math.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]); if (l < 1e-6) continue; const up = s.pass !== pass && pass > 0 && Math.hypot(p[0] - at[0], p[1] - at[1]) > .01; if (up) { back(oi, ax, at, d / 2); const e = [p[0], p[1], top]; go(oi, ax, e, d / 2); at = e; } pass = s.pass; const q = Math.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]); moves.push({ op: oi, k: 'line', face, a: at, b: p, r: d / 2, dur: tm(q, Math.abs(p[2] - at[2]) > .01 ? DIP : 0), note: s.note }); at = p; }
             }
             back(oi, ax, at, d / 2);
             if (g.pocket.rd < d / 2 - .01) say('info', oi, 'Rayon d\'angle ' + F(g.pocket.rd) + ' plus petit que la fraise : l\'angle aura un rayon de ' + F(d / 2));
           } else if (g.slot) {                             // rainure : la lame avance d'un bout à l'autre
             const m0 = [(g.poly[0][0] + g.poly[3][0]) / 2, (g.poly[0][1] + g.poly[3][1]) / 2], m1 = [(g.poly[1][0] + g.poly[2][0]) / 2, (g.poly[1][1] + g.poly[2][1]) / 2], l = Math.hypot(m1[0] - m0[0], m1[1] - m0[1]);
             const zs = g.score > 0 && g.score < T - g.z ? [[T - g.score, 'incision · prof. ' + F(g.score)], [g.z, 'sciage · Z ' + F(g.z)]] : [[g.z, 'sciage · Z ' + F(g.z)]];
-            for (const [z, note] of zs) { const e = [m0[0], m0[1], top]; back.top = e; go(oi, ax, e, d / 2); moves.push({ op: oi, k: 'slot', face, poly: g.poly, a: [m0[0], m0[1], z], b: [m1[0], m1[1], z], r: d / 2, dur: Math.max(.5, l / 220), note }); back(oi, ax, [m1[0], m1[1], z], d / 2); }
+            for (const [z, note] of zs) { const e = [m0[0], m0[1], top]; back.top = e; go(oi, ax, e, d / 2); moves.push({ op: oi, k: 'slot', face, poly: g.poly, a: [m0[0], m0[1], z], b: [m1[0], m1[1], z], r: d / 2, dur: tm(l), note }); back(oi, ax, [m1[0], m1[1], z], d / 2); }
           } else {
             if (g.pocket) say('erreur', oi, 'La fraise Ø' + F(d) + ' est trop grosse pour cette poche');
             moves.push({ op: oi, k: 'area', face, poly: g.poly, a: [c[0], c[1], top], b: [c[0], c[1], g.z], r: d / 2, dur: .8 });
@@ -263,13 +272,74 @@ const top = face === 'top' ? T : 0, ax = [0, 0, face === 'top' ? -1 : 1];
           if (!g.poly.some(p => inside(p[0], p[1], .01)) && !inside(c[0], c[1], 0)) say('erreur', oi, 'Usinage hors du panneau');
         }
       }
-      if (noTool) say('attention', oi, 'Diamètre de l\'outil ' + (op.tool || '?') + ' inconnu : valeur provisoire utilisée. À saisir dans « Outils »');
+      if (noTool) { const q = op.tool || '?', e = noDia.get(q); if (e) e.push(oi + 1); else noDia.set(q, [oi + 1]); }
       op.last = moves.length; op.cut = moves.findIndex((m, i) => i >= op.first && !m.lead);
     });
+    noDia.forEach((l, q) => say('attention', l[0] - 1, 'Diamètre de l\'outil ' + q + ' inconnu, valeur provisoire utilisée (étape' + (l.length > 1 ? 's ' : ' ') + l.slice(0, 12).join(', ') + (l.length > 12 ? '…' : '') + '). À saisir dans « Outils »'));
+    CNC.collide(job, moves, say, F, tools);
     let t = 0; moves.forEach(m => { m.t0 = t; t += m.dur; m.t1 = t; });
-    job.ops.forEach(o => { o.t0 = o.cut >= 0 ? moves[o.cut].t0 : -1; });
+    job.ops.forEach(o => { o.t0 = o.cut >= 0 ? moves[o.cut].t0 : -1; o.time = o.last > o.first ? moves[o.last - 1].t1 - moves[o.first].t0 : 0; });
     const rank = { erreur: 0, attention: 1, info: 2 }; checks.sort((a, b) => rank[a.lvl] - rank[b.lvl] || a.op - b.op);
     return { moves, checks, total: t, unknown: [...unknown] };
+  };
+  /* ---------- Collisions et erreurs entre usinages ----------
+     Géométrie seule : la position des ventouses, des butées et le volume du groupe ne sont pas dans le fichier. */
+  CNC.collide = function (job, moves, say, F, tools) {
+    const S = job.stock, T = S.t, V = [], H = [], A = [], fin = job.fin || S, ops = job.ops, nm = i => 'l\'étape ' + (i + 1);
+    ops.forEach((o, oi) => { if (!o.off) o.geo.forEach(g => {
+      if (g.k === 'hole') {
+        const r = (g.d || g.dia) / 2, l = Math.hypot(...g.dir), u = g.dir.map(v => v / l), e = g.p.map((v, i) => v + u[i] * g.depth), sure = g.dia > 0 || tools[o.tool] > 0;
+        if (Math.abs(u[2]) > .9999) V.push({ oi, r, sure, x: g.p[0], y: g.p[1], up: u[2] < 0, lo: u[2] < 0 ? (g.through ? 0 : e[2]) : 0, hi: u[2] < 0 ? T : (g.through ? T : e[2]) });
+        else if (Math.abs(u[2]) < 1e-4) H.push({ oi, r, sure, a: g.p, b: e, z: g.p[2] });
+      } else if (g.k === 'area') A.push({ oi, poly: g.poly, lo: g.face === 'bottom' ? 0 : g.z, hi: g.face === 'bottom' ? g.z : T, slot: g.slot });
+    }); });
+    const seg = (x, y, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], q = dx * dx + dy * dy, t = q ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / q)) : 0; return [Math.hypot(x - a[0] - dx * t, y - a[1] - dy * t), a[0] + dx * t, a[1] + dy * t]; };
+    const inP = (x, y, P) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) if ((P[i][1] > y) !== (P[j][1] > y) && x < (P[j][0] - P[i][0]) * (y - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]) c = !c; return c; };
+    const edge = (x, y, P) => { let d = 1e9; for (let i = 0; i < P.length; i++) d = Math.min(d, seg(x, y, P[i], P[(i + 1) % P.length])[0]); return d; };
+    const half = (h, lo, hi) => { const dz = h.z < lo ? lo - h.z : h.z > hi ? h.z - hi : 0; return dz >= h.r ? -1 : Math.sqrt(h.r * h.r - dz * dz); };   // demi-largeur du trou de chant dans la tranche lo..hi
+    if (V.length + H.length > 2500) say('info', -1, 'Plus de 2500 perçages : les croisements entre usinages ne sont pas contrôlés');
+    else {
+      H.forEach((h, i) => {
+        V.forEach(v => {
+          const w = half(h, v.lo, v.hi); if (w < 0) return; const [d, x, y] = seg(v.x, v.y, h.a, h.b), gap = d - v.r - w, op = Math.max(h.oi, v.oi), ot = Math.min(h.oi, v.oi), pr = h.sure && v.sure ? '' : ' (diamètre provisoire)';
+          if (gap < -.01) say(v.r >= 6 ? 'info' : 'erreur', op, 'Croise ' + nm(ot) + ' : le perçage de chant et le perçage vertical se rejoignent dans la matière' + (v.r >= 6 ? ' (normal pour une ferrure d\'assemblage)' : '') + pr, [x, y, h.z]);
+          else if (gap < 1) say('attention', op, 'Seulement ' + F(gap) + ' mm de matière avec ' + nm(ot) + pr, [x, y, h.z]);
+        });
+        A.forEach(g => {
+          const w = half(h, g.lo, g.hi); if (w < 0) { const m = g.lo > h.z ? g.lo - h.z - h.r : h.z - h.r - g.hi; if (m < 1) for (let k = 0; k <= 20; k++) { const x = h.a[0] + (h.b[0] - h.a[0]) * k / 20, y = h.a[1] + (h.b[1] - h.a[1]) * k / 20; if (inP(x, y, g.poly)) { say('attention', Math.max(h.oi, g.oi), 'Seulement ' + F(m) + ' mm de matière entre le perçage de chant et le fond de ' + nm(Math.min(h.oi, g.oi)), [x, y, g.lo]); break; } } return; }
+          for (let k = 0; k <= 40; k++) { const x = h.a[0] + (h.b[0] - h.a[0]) * k / 40, y = h.a[1] + (h.b[1] - h.a[1]) * k / 40; if (inP(x, y, g.poly) || edge(x, y, g.poly) < w - .01) { say('erreur', Math.max(h.oi, g.oi), 'Croise ' + nm(Math.min(h.oi, g.oi)) + ' : le perçage de chant débouche dans la ' + (g.slot ? 'rainure' : 'poche'), [x, y, h.z]); break; } }
+        });
+        for (let j = i + 1; j < H.length; j++) { const q = H[j]; if (Math.abs(q.z - h.z) >= q.r + h.r) continue; let m = 1e9, at = null; for (let k = 0; k <= 30; k++) { const x = h.a[0] + (h.b[0] - h.a[0]) * k / 30, y = h.a[1] + (h.b[1] - h.a[1]) * k / 30, d = seg(x, y, q.a, q.b)[0]; if (d < m) { m = d; at = [x, y, h.z]; } } if (Math.hypot(m, q.z - h.z) < q.r + h.r - .01) say('erreur', q.oi, 'Croise ' + (q.oi === h.oi ? 'un autre trou de la même étape' : nm(h.oi)) + ' : deux perçages de chant se rejoignent', at); }
+      });
+      V.forEach((v, i) => {
+        for (let j = i + 1; j < V.length; j++) {
+          const q = V[j], d = Math.hypot(v.x - q.x, v.y - q.y), who = q.oi === v.oi ? 'un autre trou de la même étape' : nm(v.oi); if (d >= v.r + q.r - .01) continue; const at = [q.x, q.y, T];
+          if (v.up === q.up) { if (d < .02 && Math.abs(v.r - q.r) < .01) say('attention', q.oi, 'Perçage en double avec ' + who, at); else if (d > .02) say('attention', q.oi, 'Chevauche ' + who + ' : la mèche risque de dévier', at); }
+          else if (Math.min(v.hi, q.hi) > Math.max(v.lo, q.lo) + .01) say('erreur', q.oi, 'Rejoint ' + who + ' depuis l\'autre face : le panneau est percé de part en part', at);
+        }
+        A.forEach(g => { if (Math.min(v.hi, g.hi) <= Math.max(v.lo, g.lo) + .01) return; const e = edge(v.x, v.y, g.poly); if (e < v.r - .01) say('attention', Math.max(v.oi, g.oi), 'À cheval sur le bord de ' + nm(Math.min(v.oi, g.oi)) + ' : l\'outil risque de dévier', [v.x, v.y, T]); });
+      });
+    }
+    // Calibrage : le brut doit être mis au format, et avant les perçages de chant
+    if (job.fin && (S.x0 < fin.x0 - .01 || S.y0 < fin.y0 - .01 || S.x1 > fin.x1 + .01 || S.y1 > fin.y1 + .01)) {
+      const cal = ops.findIndex(o => !o.off && (o.assumed || o.geo.some(g => { if (g.k !== 'path' || !g.pts.some(p => p[2] <= .01)) return false; const X = g.pts.map(p => p[0]), Y = g.pts.map(p => p[1]); return Math.min(...X) <= fin.x0 + 1 && Math.max(...X) >= fin.x1 - 1 && Math.min(...Y) <= fin.y0 + 1 && Math.max(...Y) >= fin.y1 - 1; }))), side = ops.findIndex(o => !o.off && o.kind === 'chant');
+      if (cal < 0) { if (!ops.some(o => o.missing)) say('erreur', -1, 'Le brut est plus grand que la pièce finie, mais aucun usinage ne calibre le tour complet'); }
+      else {
+        ops[cal].calib = [fin.x0 - S.x0, S.x1 - fin.x1, fin.y0 - S.y0, S.y1 - fin.y1].map(v => Math.round(v * 100) / 100);
+        if (side >= 0 && side < cal) say('erreur', side, 'Perçage de chant avant le calibrage (étape ' + (cal + 1) + ') : le trou sera trop court après la coupe');
+      }
+    }
+    const use = {}; let blind = false;
+    ops.forEach((o, oi) => {
+      if (o.off || !(o.last > o.first)) return; const K = o.cutting, cuts = moves.slice(o.first, o.last).filter(m => m.k === 'line' || m.k === 'slot' || m.k === 'cyl'); if (!cuts.length) return;
+      const depth = Math.max(...cuts.map(m => m.k === 'cyl' ? Math.hypot(...m.b.map((v, i) => v - m.a[i])) : m.face === 'bottom' ? Math.max(m.a[2], m.b[2]) : T - Math.min(m.a[2], m.b[2])));
+      if (o.kind !== 'rainure') { if (!K.len) blind = true; else if (depth > K.len + .01) say('erreur', oi, 'COLLISION du porte-outil : il faut descendre de ' + F(depth) + ' mm, l\'outil n\'a que ' + F(K.len) + ' mm utiles', cuts[0].b); else if (depth > K.len - 3) say('attention', oi, 'Le porte-outil passe à ' + F(K.len - depth) + ' mm du panneau', cuts[0].b); }
+      const g0 = o.geo[0], td = tools[o.tool]; if (g0 && g0.dia > 0 && td > 0 && o.kind !== 'rainure' && Math.abs(g0.dia - td) > .05) say('erreur', oi, 'Le programme demande Ø' + F(g0.dia) + ', mais l\'outil ' + o.tool + ' fait Ø' + F(td) + ' dans la table');
+      if (o.tool) { const c = o.kind === 'percage' || o.kind === 'chant' ? 'mèche' : o.kind === 'rainure' ? 'lame' : 'fraise', q = use[o.tool]; if (q && q[0] !== c) say('attention', oi, 'L\'outil ' + o.tool + ' sert de ' + c + ' ici et de ' + q[0] + ' à ' + nm(q[1])); else use[o.tool] = [c, oi]; }
+      if (K.rpm > 0 && g0 && o.kind !== 'rainure') { const v = Math.PI * (g0.d || g0.dia || 0) * K.rpm / 6e4; if (v > 80) say('attention', oi, 'Vitesse de coupe de ' + Math.round(v) + ' m/s : à comparer avec la limite gravée sur l\'outil'); }
+      if (K.feed > 25) say('attention', oi, 'Avance de ' + F(K.feed) + ' m/min : très élevée, à vérifier');
+    });
+    if (blind) say('info', -1, 'Longueur utile de certains outils inconnue : la collision du porte-outil n\'est pas contrôlée pour eux. À saisir dans « Outils »');
   };
   /* Parcours d'une poche : du centre vers le bord, tour par tour, passe par passe. Le recouvrement est plafonné pour ne rien laisser dans les angles. */
   CNC.pocket = function (k, d) {

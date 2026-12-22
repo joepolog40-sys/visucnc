@@ -49,7 +49,7 @@
   in vec3 a; in vec3 n; uniform mat4 uVP; uniform vec3 uP,uU,uV,uW; uniform vec2 uD; out vec3 vN;
   void main(){ vec3 p=uP+(uU*a.x+uV*a.y)*uD.x+uW*a.z*uD.y; vN=uU*n.x+uV*n.y+uW*n.z; gl_Position=uVP*vec4(p,1.); }`;
   const FS_T = `#version 300 es
-  precision highp float; in vec3 vN; uniform vec3 uC; out vec4 o; void main(){ float d=.55+.45*max(0.,dot(normalize(vN),normalize(vec3(-.4,-.5,.8)))); o=vec4(uC*d,.82); }`;
+  precision highp float; in vec3 vN; uniform vec3 uC; out vec4 o; void main(){ float d=.55+.45*max(0.,dot(normalize(vN),normalize(vec3(-.4,-.5,.8)))); o=vec4(uC*d,1.); }`;
   const M4 = {
     mul(a, b) { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3]; return o; },
     persp(f, a, n, z) { const t = 1 / Math.tan(f / 2); return new Float32Array([t / a, 0, 0, 0, 0, t, 0, 0, 0, 0, (z + n) / (n - z), -1, 0, 0, 2 * z * n / (n - z), 0]); },
@@ -87,7 +87,7 @@
       const gl = this.gl; this.pH = this.prog(VS_H, FS_H); this.pM = this.prog(VS_M, FS_M); this.pL = this.prog(VS_L, FS_L); this.pT = this.prog(VS_T, FS_T);
       this.maps = null;
       const mk = (pr, defs) => { const v = gl.createVertexArray(), b = gl.createBuffer(); gl.bindVertexArray(v); gl.bindBuffer(gl.ARRAY_BUFFER, b); const st = defs.reduce((a, d) => a + d[1], 0) * 4; let o = 0; for (const [n, c] of defs) { const l = gl.getAttribLocation(pr.p, n); if (l >= 0) { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, c, gl.FLOAT, false, st, o); } o += c * 4; } gl.bindVertexArray(null); return { v, b, n: 0 }; };
-      this.gH = mk(this.pH, [['a', 4]]); this.gP = mk(this.pH, [['a', 4]]); this.gL = mk(this.pL, [['a', 3], ['k', 1]]); this.gA = mk(this.pL, [['a', 3], ['k', 1]]); const M = [['a', 4], ['n', 4]]; this.gB = mk(this.pM, M); this.gF = mk(this.pM, M); this.gQ = mk(this.pM, M); this.gT = mk(this.pT, [['a', 3], ['n', 3]]);
+      this.gH = mk(this.pH, [['a', 4]]); this.gP = mk(this.pH, [['a', 4]]); this.gL = mk(this.pL, [['a', 3], ['k', 1]]); this.gA = mk(this.pL, [['a', 3], ['k', 1]]); this.gZ = mk(this.pL, [['a', 3], ['k', 1]]); const M = [['a', 4], ['n', 4]]; this.gB = mk(this.pM, M); this.gF = mk(this.pM, M); this.gQ = mk(this.pM, M); this.gT = mk(this.pT, [['a', 3], ['n', 3]]);
       const t = [], N = 40, P = (i, z) => [Math.cos(i * 2 * Math.PI / N), Math.sin(i * 2 * Math.PI / N), z];
       for (let i = 0; i < N; i++) { const a = P(i, 0), b = P(i + 1, 0), c = P(i, 1), d = P(i + 1, 1), na = [a[0], a[1], 0], nb = [b[0], b[1], 0]; t.push(...a, ...na, ...b, ...nb, ...c, ...na, ...c, ...na, ...b, ...nb, ...d, ...nb, 0, 0, 1, 0, 0, 1, ...c, 0, 0, 1, ...d, 0, 0, 1, 0, 0, 0, 0, 0, -1, ...b, 0, 0, -1, ...a, 0, 0, -1); }
       this.put(this.gT, t, 6);
@@ -118,6 +118,7 @@
       const w = []; this.wr = []; build.moves.forEach(m => { this.wr.push(w.length / 8); this.solid(w, m, 1, big ? 14 : 48); }); this.wr.push(w.length / 8); this.put(this.gF, w, 8);
       const ln = []; build.moves.forEach(m => { if (m.k === 'area' || m.k === 'slot') { const p = m.poly; for (let i = 0; i < p.length; i++) { const q = p[(i + 1) % p.length]; ln.push(p[i][0], p[i][1], m.b[2], m.op, q[0], q[1], m.b[2], m.op); } } else if (!m.lead && m.k !== 'drop') ln.push(...m.a, m.op, ...m.b, m.op); });
       this.put(this.gL, ln, 4);
+      const lo = []; build.moves.forEach(m => { if (m.k === 'line' && m.face !== 'bottom' && Math.min(m.a[2], m.b[2]) < -.01) { const t = []; this.tris(t, m, 1, big ? 10 : 24); for (let i = 0; i < t.length; i += 4) lo.push(t[i], t[i + 1], -.8, 0); } }); this.put(this.gZ, lo, 4); this.hasLow = lo.length > 0;
       const l = Math.max(30, Math.min(W, H) * .16), ax = []; for (let i = 0; i < 3; i++) { const e = [S.x0 * 0, 0, 0]; e[i] = l * (i === 2 ? .8 : 1); ax.push(0, 0, 0, i, ...e, i); } this.axLen = l; this.put(this.gA, ax, 4);
       const rows = Math.max(1, Math.ceil(job.ops.length / 1024)), kd = new Uint8Array(4096 * rows); job.ops.forEach((o, i) => { const c = this.colors.kinds[Math.max(0, KINDS.indexOf(o.kind))]; for (let q = 0; q < 3; q++) kd[i * 4 + q] = c[q] * 255; });
       gl.bindTexture(gl.TEXTURE_2D, this.tKind); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1024, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, kd); this.nearest();
@@ -160,6 +161,10 @@
     }
     clear() { const gl = this.gl; for (const f of this.maps.f) { gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.clearColor(1, 1, 0, 0); gl.clearDepth(1); gl.disable(gl.SCISSOR_TEST); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); } gl.bindFramebuffer(gl.FRAMEBUFFER, null); }
     index(t) { const M = this.build.moves; let a = 0, b = M.length; while (a < b) { const m = a + b >> 1; if (M[m].t1 <= t + 1e-9) a = m + 1; else b = m; } return a; }
+    /* Position de la pointe de l'outil, pour l'affichage en direct et la vue rapprochée. */
+    tipPos() { const t = this.tip; return t ? t.m.a.map((v, i) => v + (t.m.b[i] - v) * t.f) : null; }
+    look(p, d) { this.cam.c = p.slice(); this.cam.dist = d || 220; if (Math.abs(this.cam.pitch) > 1.3) this.cam.pitch = .7; this.draw(); }
+    setFollow(on) { this.follow = on; if (on) { this.back = { ...this.cam, c: this.cam.c.slice() }; this.cam.dist = 260; this.cam.pitch = .75; } else if (this.back) { Object.assign(this.cam, this.back); this.back = null; } this.draw(); }
     seek(t) { this.time = Math.max(0, Math.min(this.build.total, t)); if (this.lost) return; this.carve(); this.draw(); }
     carve() {
       const gl = this.gl, S = this.job.stock, M = this.build.moves, n = this.index(this.time);
@@ -196,6 +201,7 @@
     render(pick) {
       const gl = this.gl, cv = this.cv, dpr = Math.min(devicePixelRatio || 1, 2), w = Math.max(2, Math.round(cv.clientWidth * dpr)), h = Math.max(2, Math.round(cv.clientHeight * dpr));
       if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+      if (this.follow) { const q = this.tipPos(); if (q) this.cam.c = [q[0], q[1], this.job.stock.t / 2]; }
       const m = this.last = this.matrices(), S = this.job.stock, B = this.box(), C = this.colors, U = this.pM.u;
       gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LEQUAL); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.useProgram(this.pM.p); [this.maps.t[0], this.maps.t[1], this.tKind].forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); }); gl.activeTexture(gl.TEXTURE0);
@@ -205,6 +211,7 @@
       if (pick) return;
       gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.useProgram(this.pL.p); gl.uniformMatrix4fv(this.pL.u.uVP, false, m.VP); gl.uniform3fv(this.pL.u.uE, m.e);
       if (this.paths && this.gL.n) { gl.uniform1f(this.pL.u.uB, .2); gl.uniform1f(this.pL.u.uSel, this.sel); gl.uniform1f(this.pL.u.uAl, .75); gl.uniform3fv(this.pL.u.uC, C.line); gl.uniform3fv(this.pL.u.uC2, C.acc); gl.bindVertexArray(this.gL.v); gl.drawArrays(gl.LINES, 0, this.gL.n); gl.uniform1f(this.pL.u.uAl, .16); gl.depthMask(false); gl.depthFunc(gl.GREATER); gl.drawArrays(gl.LINES, 0, this.gL.n); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); }
+      if (this.low && this.gZ.n) { gl.uniform1f(this.pL.u.uB, 0); gl.uniform1f(this.pL.u.uSel, -1); gl.uniform1f(this.pL.u.uAl, .6); gl.uniform3fv(this.pL.u.uC, [.85, .1, .08]); gl.depthFunc(gl.LESS); gl.bindVertexArray(this.gZ.v); gl.drawArrays(gl.TRIANGLES, 0, this.gZ.n); gl.depthFunc(gl.LEQUAL); }
       gl.disable(gl.DEPTH_TEST); gl.uniform1f(this.pL.u.uB, 0); gl.uniform1f(this.pL.u.uSel, -1); gl.uniform1f(this.pL.u.uAl, 1); gl.bindVertexArray(this.gA.v); [[.85, .12, .1], [.05, .55, .2], [.05, .3, .9]].forEach((c, i) => { gl.uniform3fv(this.pL.u.uC, c); gl.drawArrays(gl.LINES, i * 2, 2); });
       if (this.tip && this.tip.m.k !== 'drop') this.drawTool(gl, m.VP);
       gl.bindVertexArray(null); this.onChange(this);
