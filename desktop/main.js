@@ -18,8 +18,8 @@ const fromArgs = a => a.slice(1).find(x => !x.startsWith('-') && allowed(x) && f
 function components(file, buf) {
   const near = {}, dir = path.dirname(file); if (path.extname(file).toLowerCase() !== '.mpr') return near;
   for (const m of buf.toString('latin1').matchAll(/^IN="([^"\r\n]+\.mpr)"/gim)) {
-    const n = m[1].split(/[\\/]/).pop();
-    for (const d of [dir, path.join(dir, 'ML4'), path.join(dir, '..', 'ML4'), path.join(dir, '..', '..', 'ML4')]) { try { const f = path.join(d, n); if (fs.statSync(f).size < 2e6) { near[n.toLowerCase()] = new Uint8Array(fs.readFileSync(f)); break; } } catch (e) { } }
+    const parts = m[1].split(/[\\/]/).filter(q => q && q !== '..' && !/:/.test(q)), n = parts[parts.length - 1], rel = path.join(...parts); if (near[n.toLowerCase()]) continue;
+    for (const d of [dir, path.join(dir, 'ML4'), path.join(dir, '..', 'ML4'), path.join(dir, '..', '..', 'ML4')]) { for (const q of [rel, n]) { try { const f = path.join(d, q); if (!near[n.toLowerCase()] && fs.statSync(f).size < 2e6) near[n.toLowerCase()] = new Uint8Array(fs.readFileSync(f)); } catch (e) { } } }
   }
   return near;
 }

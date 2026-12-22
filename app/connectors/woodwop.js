@@ -22,7 +22,7 @@
       cur.end = n;
       if (cur.t === 'contour') {
         if ((m = s.match(/^\$E(\d+)/i))) { sub = { i: +m[1], type: '', kv: {}, line: n }; cur.els.push(sub); return; }
-        if (sub && (m = s.match(/^(KP|KL|KA|KR|KF|KSL|KSA|K[A-Z]*)\s*$/i))) { sub.type = m[1].toUpperCase(); return; }
+        if (sub && !sub.type && (m = s.match(/^(KP|KL|KA|KR|KF|KSL|KSA)\b(?!\s*=)|^(K[A-Z]*)\s*$/i))) { sub.type = (m[1] || m[2]).toUpperCase(); return; }
         if (sub && (m = s.match(/^([.\p{L}_][\p{L}\p{N}_]*)\s*=\s*(.*)$/u))) sub.kv[m[1]] = m[2].replace(/^"|"$/g, '');
         return;
       }
@@ -72,7 +72,7 @@
     const contours = {};
     B.filter(b => b.t === 'contour').forEach(b => {
       const c = { ko: '0', pts: {}, order: [] }; let cur = [0, 0, 0];
-      const E = b.els.map(e => ({ ...e }));
+      const E = b.els.map(e => ({ ...e })); if (new Set(E.map(e => e.i)).size < E.length) E.forEach((e, i) => { e.i = i; });   // PointLine écrit deux $E0 : woodWOP compte les éléments dans l'ordre
       const co = (e, k, d) => {
         const v = e.kv[k];
         if (v === undefined || v === '') return e.kv['.' + k] !== undefined ? +e.kv['.' + k] : d;
@@ -142,22 +142,39 @@
         const sub = parse(src, { components: lib, depth: depth + 1, vars: { ...job.vars, ...va } }), T0 = p => F.pt(M, [p[0] + dx, p[1] + dy, p[2] + dz]), base = oi; job.ops.pop();
         sub.ops.forEach(s => {
           s.geo.forEach(g => {
-            if (g.k === 'hole') { g.p = T0(g.p); g.dir = F.dir(M, g.dir); } else if (g.k === 'path') { g.pts = g.pts.map(T0); if (F.det2(M) < 0) g.comp = -g.comp; }
+            if (g.k === 'hole' || g.k === 'slit') { g.p = T0(g.p); g.dir = F.dir(M, g.dir); } else if (g.k === 'path') { g.pts = g.pts.map(T0); if (F.det2(M) < 0) g.comp = -g.comp; }
             else { g.poly = g.poly.map(p => T0([p[0], p[1], 0])); g.z += dz; if (g.pocket) { const f = g.pocket.map; g.pocket.map = (x, y) => { const q = f(x, y); return T0([q[0], q[1], 0]); }; } }
           });
           s.sub = [file, s.sub].filter(Boolean).join(' · '); s.line = b.line; s.end = b.end; delete s.extra; job.ops.push(s);
         });
+        if (flip) job.ops.slice(oi).forEach(turned);
         sub.notes.forEach(n => note(file + ' : ' + n.msg, n.op === undefined ? undefined : base + n.op, n.lvl)); return;
       }
-      op.missing = file;
+      op.missing = file; { const g = (...k) => { for (const n of k) if (va[n] !== undefined) return va[n]; }, x = g('X', 'XA', 'x'), y = g('Y', 'YA', 'y'); if (x !== undefined && y !== undefined) { op.sub += ' · X ' + x + ' Y ' + y; op.at = F.pt(M, [x + dx, y + dy, T / 2]); } if (o.MNM) op.name = 'Composant ' + o.MNM; }
       if (/^format_r\.mpr$/i.test(file)) {                  // nom courant de mise au format rectangulaire : tour supposé
         const z = va.ZMass !== undefined ? va.ZMass : -1; op.name = 'Mise au format'; op.kind = 'fraisage'; op.assumed = true; op.tool = va.Werkzeug !== undefined ? String(va.Werkzeug) : '';
         op.geo.push({ k: 'path', pts: [[L / 2, 0, z], [L, 0, z], [L, Br, z], [0, Br, z], [0, 0, z], [L / 2, 0, z]], comp: -1, lead: { a: 'TAN', e: 'TAN' } }); op.info = 'passage supposé, Z ' + z;
         note('Passage SUPPOSÉ : le vrai trajet est dans « ' + file + ' ». Départ, sens et entrée de l\'outil inventés. Ajouter ce fichier dans « Outils »', oi); return;
       }
-      op.unsupported = true; note('Composant « ' + (file || '?') + ' » : ses usinages sont dans un autre fichier. L\'ajouter dans « Outils » pour les voir', oi, 'erreur');
+      // Clamex P sur chant : disque Lamello Ø100,4 x 7, profondeur 14 (P-14) ou 10 (P-10), cotes publiées par Lamello. Hauteur A supposée depuis le dessous.
+      if (/^lamello_4s_45\.mpr$/i.test(file) && op.at && va.A > 0 && Math.abs((va.Angle === undefined ? 90 : va.Angle) - 90) < .01) {
+        const w = (va.XY_Angle || 0) * RAD, d = F.dir(M, [-Math.sin(w), Math.cos(w), 0]), q = F.pt(M, [va.X + dx, va.Y + dy, va.A + dz]), dep = va.P14 ? 14 : va.P10 ? 10 : 0, on = Math.abs(d[0]) > .99 ? Math.min(Math.abs(q[0]), Math.abs(q[0] - L)) : Math.min(Math.abs(q[1]), Math.abs(q[1] - Br));
+        if (dep && on < 1) {
+          op.kind = 'chant'; op.assumed = true; op.info = 'prof. ' + dep; op.geo.push({ k: 'slit', p: q, dir: d, depth: dep, dia: 100.4, w: 7 });
+          note('Rainure Clamex simulée avec les cotes Lamello (disque Ø100,4 × 7, prof. ' + dep + '), car il manque « ' + file + ' ». Hauteur Z ' + va.A + ' supposée depuis le dessous. Le profil en T n\'est pas dessiné', oi);
+          if (!job.lam) { job.lam = true; note('HOMAG a changé les paramètres de « ' + file + ' » avec woodWOP 7 : vérifier la position du Clamex dans woodWOP avant d\'usiner', oi); }
+          return;
+        }
+      }
+      op.unsupported = true; note('Composant « ' + (file || '?') + ' » : ses usinages sont dans un autre fichier. L\'ajouter dans « Outils » pour les voir', oi, 'erreur'); if (op.at) job.notes[job.notes.length - 1].p = op.at;
     }
 
+    let flip = false;
+    const turned = op => op.geo.forEach(g => {             // pièce retournée gauche-droite : X et Z inversés, usinage par l'autre face
+      const P = p => [L - p[0], p[1], T - p[2]]; op.flip = true; g.face = 'bottom';
+      if (g.k === 'hole' || g.k === 'slit') { g.p = P(g.p); g.dir = [-g.dir[0], g.dir[1], -g.dir[2]]; } else if (g.k === 'path') { g.pts = g.pts.map(P); g.comp = -g.comp; }
+      else { g.poly = g.poly.map(p => [L - p[0], p[1]]); g.z = T - g.z; if (g.pocket) { const f = g.pocket.map; g.pocket.map = (x, y) => { const q = f(x, y); return [L - q[0], q[1]]; }; } }
+    });
     B.filter(b => b.t === 'macro').forEach(b => {
       const o = obj(b.kv);
       if (b.id === 100) return;
@@ -225,9 +242,15 @@
           op.info = ev(o.LA) + ' × ' + ev(o.BR) + ', prof. ' + ev(o.TI);
         } else {
           if (b.id === 139) { component(b, o, op, oi); return; }
+          if (b.id === 117) {
+            op.stop = true; op.sub = o.KM || o.MNM || ''; op.name = 'Arrêt machine';
+            if (/flip|turn|wend|umdreh|retourn|girar|volt/i.test(op.sub)) { flip = !flip; op.name = 'Arrêt : retourner la pièce'; note('La pièce est retournée ici. Retournement supposé de gauche à droite : à confirmer sur la machine', oi); }
+            return;
+          }
           op.unsupported = true; note('Macro ' + op.macro + ' non simulée : ses usinages n\'apparaissent pas en 3D', oi, 'erreur');
         }
         for (const g of op.geo) if ((g.pts || g.poly || [[...g.p, g.depth]]).some(p => p.some(v => !isFinite(v)))) throw new Error('une coordonnée manque');
+        if (flip) turned(op);
       } catch (e) { op.geo = []; op.unsupported = true; note(op.name + ' non simulé : ' + e.message, oi, 'erreur'); }
     });
     return job;
@@ -248,7 +271,7 @@
     109: { XA: mm('départ X'), YA: mm('départ Y'), ZA: v => 'surface de référence Z : ' + v, XE: mm('arrivée X'), YE: mm('arrivée Y'), NB: mm('largeur de la rainure'), TV: mm('profondeur de l\'incision avant sciage'), MV: v => 'incision ' + say(v, DIRT), MN: v => 'sciage ' + say(v, DIRT), EM: v => say(v, { MOD0: 'pleine profondeur jusqu\'aux deux bouts', MOD1: 'longueur de coupe limitée aux deux bouts' }), S_: std('rotation') },
     112: { XA: mm('centre X'), YA: mm('centre Y'), LA: mm('longueur de la poche'), BR: mm('largeur de la poche'), RD: mm('rayon des angles'), ZT: v => +v ? 'profondeur par passe : ' + v + ' mm' : 'en une seule passe', XY: v => 'recouvrement : ' + v + ' %', WI: v => 'angle : ' + v + '°', S_: std('rotation') },
     139: { IN: v => 'sous-programme appelé : ' + v, XA: mm('position X'), YA: mm('position Y'), VA: v => { const m = v.trim().match(/^(\S+)\s+(.+)$/); return m && (/^werkzeug$/i.test(m[1]) ? 'transmet l\'outil n° ' + m[2] : /^zmass$/i.test(m[1]) ? 'transmet la hauteur Z : ' + m[2] + ' mm' : 'transmet ' + m[1] + ' = ' + m[2]); } }
-  }, TITLE = { ...NAMES, 100: 'Pièce', 101: 'Commentaire', 139: 'Composant (sous-programme)' };
+  }, TITLE = { ...NAMES, 100: 'Pièce', 117: 'Arrêt machine', 101: 'Commentaire', 139: 'Composant (sous-programme)' };
   function explain(lines) {
     let at = '';
     return lines.map(raw => {

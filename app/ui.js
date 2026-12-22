@@ -37,7 +37,7 @@
     if (sure && conn !== auto) { conn = auto; $('conn').value = ''; }     // format choisi à la main mais contredit par le fichier
     if (!conn) { fail('Format non reconnu pour « ' + name + ' ». Choisir le format dans la liste en haut. S\'il n\'y figure pas, un connecteur doit être ajouté.'); return; }
     try {
-      const opt = o.opt || (o.keep && cur ? cur.opt : {}), job = conn.parse(text, { ...opt, components: { ...comps, ...o.near } }); cur = { name, text, conn, job, opt }; fail('');
+      const opt = o.opt || (o.keep && cur ? cur.opt : {}), job = conn.parse(text, { ...opt, components: { ...comps, ...o.near } }); cur = { name, text, conn, job, opt }; if (!o.keep) under = false; fail('');
       if (job.toolHints) for (const k in job.toolHints) if (!(tools()[k] > 0)) tools()[k] = job.toolHints[k];
       sel = -1; if (V) V.sel = -1; rebuild(o.keep); if (o.demo) $('conn').value = '';
     } catch (e) { fail('« ' + name + ' » (' + conn.nom + ') : ' + e.message); }
@@ -52,7 +52,7 @@
   /* ---------- Onglets ---------- */
   function row(op, i) {
     const b = el('button', { class: 'row' + (op.off ? ' off' : '') + (i === sel ? ' sel' : ''), 'data-op': i, onclick: () => playFrom(i), title: 'Lire à partir de 2 secondes avant cette étape' }), sw = el('i'); sw.style.setProperty('--k', kindCss(op.kind)); const n = op.geo.length;
-    const d = [n > 1 ? n + ' trous' : '', op.depth > 0 ? 'prof. ' + fmt(op.depth) : '', op.tool ? 'outil ' + op.tool : op.geo[0] && op.geo[0].dia ? 'Ø' + fmt(op.geo[0].dia) : '', op.sub].filter(Boolean).join(' · '), w = cur.build.checks.find(c => c.op === i && c.lvl !== 'info');
+    const d = [n > 1 ? n + ' trous' : '', op.depth > 0 ? 'prof. ' + fmt(op.depth) : '', op.tool ? 'outil ' + op.tool : op.geo[0] && op.geo[0].dia ? 'Ø' + fmt(op.geo[0].dia) : '', op.flip ? 'face retournée' : '', op.sub].filter(Boolean).join(' · '), w = cur.build.checks.find(c => c.op === i && c.lvl !== 'info');
     b.append(sw, el('span', {}, el('span', { class: 'rt' }, el('b', { text: (i + 1) + '. ' + op.name }), w && !op.unsupported ? el('em', { class: w.lvl, text: w.lvl === 'erreur' ? 'erreur' : op.assumed ? 'supposé' : 'à vérifier' }) : null, op.time > 0 ? el('span', { text: dur(op.time) }) : null), el('small', { text: d }), op.unsupported ? el('small', { class: 'bad', text: op.missing ? 'Non simulé : il manque ' + op.missing : 'Non simulé' }) : op.off ? el('small', { text: 'Désactivé dans le programme' }) : null)); return b;
   }
   /* Fiche de l'étape en cours : coupe du panneau à l'échelle et valeurs en clair. */
@@ -60,7 +60,7 @@
   function section(op) {
     const T = cur.job.stock.t, W = 132, h = Math.min(56, Math.max(22, T * 2.2)), k = h / T, y0 = 30, g = op.geo[0], d = g.d || g.dia || 6, s = sv('svg', { viewBox: '0 0 ' + W + ' 104', width: W, height: 104, role: 'img', 'aria-label': 'Coupe du panneau' }), col = kindCss(op.kind), dep = op.depth;
     s.append(sv('rect', { x: 6, y: y0, width: W - 12, height: h, fill: 'rgb(219,186,140)', stroke: 'rgb(120,90,55)' }));
-    if (op.kind === 'chant') s.append(sv('rect', { x: 6, y: y0 + h - (g.p[2] + d / 2) * k, width: Math.min(W - 24, dep * k), height: d * k, fill: col }));
+    if (op.kind === 'chant') s.append(sv('rect', { x: 6, y: y0 + h - (g.p[2] + (g.w || d) / 2) * k, width: Math.min(W - 24, dep * k), height: (g.w || d) * k, fill: col }));
     else { const under = g.k === 'hole' && g.dir[2] > 0 || g.face === 'bottom', w = Math.max(5, Math.min(46, (g.k === 'area' && g.pocket ? 46 / k : d) * k)), out = g.k === 'path' && g.comp && op.calib, x = out ? W - 6 - Math.max(4, op.calib[1] * k) : 6 + (W - 12) / 2 - w / 2, hh = Math.min(h + 12, dep * k); s.append(sv('rect', { x, y: under ? y0 + h - hh : y0, width: out ? Math.min(w, 16) : w, height: hh, fill: col, 'fill-opacity': .85 })); }
     const tx = (y, t) => s.append(sv('text', { x: W / 2, y, 'text-anchor': 'middle', 'font-size': 12, fill: 'currentColor' }, t)), rest = T - dep;
     tx(20, (op.kind === 'chant' ? 'chant, prof. ' : 'prof. ') + fmt(dep) + ' mm'); tx(y0 + h + 20 > 100 ? 100 : y0 + h + 20, op.kind === 'chant' ? 'à Z ' + fmt(g.p[2]) + ' sur ' + fmt(T) : rest > .01 ? 'reste ' + fmt(rest) + ' sur ' + fmt(T) : rest < -.01 ? 'dépasse de ' + fmt(-rest) + ' dessous' : 'traverse'); return s;
@@ -71,9 +71,9 @@
     if (g && K && op.depth > 0) {
       const src = { fichier: 'fichier', table: 'vos outils', 'estimé': 'estimé' }, own = g.dia > 0, tb = tools()[op.tool] > 0, slot = op.kind === 'rainure', q = g.poly, p = g.p || (g.pts ? g.pts[0] : slot ? [(q[0][0] + q[3][0]) / 2, (q[0][1] + q[3][1]) / 2] : [q.reduce((a, v) => a + v[0], 0) / q.length, q.reduce((a, v) => a + v[1], 0) / q.length]), L = [];
       const add = (a, b, c, bad) => L.push(el('div', {}, el('dt', { text: a }), el('dd', {}, el('b', { text: b }), c ? el('small', { class: bad ? 'bad' : '', text: c }) : null)));
-      if (op.tool) add('Outil', 'n° ' + op.tool); add(slot ? 'Largeur' : 'Diamètre', fmt(g.d || g.dia || 0) + ' mm', own ? 'fichier' : tb ? 'vos outils' : 'provisoire, à saisir', !own && !tb);
+      if (op.tool) add('Outil', 'n° ' + op.tool); add(slot ? 'Largeur' : 'Diamètre', fmt(g.d || g.dia || 0) + ' mm', g.k === 'slit' ? 'cote Lamello' : own ? 'fichier' : tb ? 'vos outils' : 'provisoire, à saisir', !own && !tb);
       add('Avance', fmt(K.feed) + ' m/min', src[K.feedSrc]); add('Rotation', K.rpm ? K.rpm + ' tr/min' : op.spin || 'inconnue', K.rpm ? src[K.rpmSrc] : op.spin ? 'fichier' : 'base d\'outils');
-      add('Durée', dur(op.time)); if (op.calib) add('Enlève', [...new Set(op.calib)].length === 1 ? fmt(op.calib[0]) + ' mm par côté' : op.calib.map(fmt).join(' / ') + ' mm', [...new Set(op.calib)].length === 1 ? '' : 'gauche, droite, devant, derrière'); else add(op.holes > 1 ? op.holes + ' trous dès' : slot ? 'Départ, à l\'axe' : g.k === 'area' ? 'Centre' : 'Départ', 'X ' + fmt(p[0]) + '  Y ' + fmt(p[1]));
+      add('Durée', dur(op.time)); if (op.flip) add('Face', 'retournée'); if (op.calib) add('Enlève', [...new Set(op.calib)].length === 1 ? fmt(op.calib[0]) + ' mm par côté' : op.calib.map(fmt).join(' / ') + ' mm', [...new Set(op.calib)].length === 1 ? '' : 'gauche, droite, devant, derrière'); else add(op.holes > 1 ? op.holes + ' trous dès' : slot ? 'Départ, à l\'axe' : g.k === 'area' ? 'Centre' : 'Départ', 'X ' + fmt(p[0]) + '  Y ' + fmt(p[1]));
       out.push(el('div', { class: 'cg' }, section(op), el('dl', {}, ...L)));
     }
     cur.build.checks.filter(c => c.op === i).slice(0, 4).forEach(c => out.push(el(c.p ? 'button' : 'p', { class: 'pb ' + c.lvl, text: c.msg, ...(c.p ? { onclick: () => pin(c.p) } : {}) })));
@@ -86,8 +86,9 @@
   }
   function ops() { const J = cur.job, max = 1500; $('ops').replaceChildren(...(J.ops.length ? [el('p', { text: 'Durée estimée : ' + dur(cur.build.total) + ', sans les changements d\'outil. La lecture à 1× est en temps réel.' })] : []), ...(J.title ? [el('p', { text: J.title })] : []), ...J.ops.slice(0, max).map(row), ...(J.ops.length > max ? [el('p', { text: 'Liste limitée aux ' + max + ' premiers usinages. Les ' + J.ops.length + ' sont simulés en 3D.' })] : []), ...(J.ops.length ? [] : [el('p', { text: 'Aucun usinage dans ce fichier.' })])); }
   function checks() {
-    const C = cur.build.checks, bad = C.filter(c => c.lvl !== 'info').length, lab = { erreur: 'Erreur', attention: 'Attention', info: 'Info' }; $('t-chk').querySelector('.n').textContent = bad || '';
-    $('chk').replaceChildren(...(C.length ? C.map(c => { const o = cur.job.ops[c.op], b = el('button', { class: 'row chk', onclick: () => { if (o) select(c.op, false); if (c.p) pin(c.p); } }); b.append(el('i'), el('span', {}, el('b', { class: c.lvl, text: lab[c.lvl] + (o ? ' · ' + (c.op + 1) + '. ' + o.name : '') }), el('small', { text: c.msg }))); b.firstChild.style.setProperty('--k', c.lvl === 'erreur' ? 'var(--err)' : c.lvl === 'attention' ? 'var(--warn)' : 'var(--mut)'); return b; }) : [el('p', { text: 'Rien à signaler sur la géométrie de ce fichier. Cela ne garantit pas qu\'il est sûr sur la machine.' })]), el('h2', { text: 'Ce qui est contrôlé' }), el('p', { text: 'Trous et rainures qui se croisent, trous en double, perçages hors du panneau ou qui traversent, matière restante, ordre du calibrage, passage sous le panneau, diamètre et longueur des outils saisis.' }), el('h2', { text: 'Ce qui n\'est PAS contrôlé' }), el('p', { text: 'Ventouses, butées, volume de la tête et des autres outils, limites des axes : ces données sont dans la machine, pas dans le fichier. Le bouton « Zones sans ventouse » montre où l\'outil passe sous le panneau.' }));
+    const seen = new Map(), C = []; cur.build.checks.forEach(c => { const q = c.lvl === 'info' && c.op >= 0 && seen.get(c.msg); if (q) q.also.push(c.op + 1); else { const d = { ...c, also: [] }; seen.set(c.msg, d); C.push(d); } });
+    const bad = C.filter(c => c.lvl !== 'info').length, lab = { erreur: 'Erreur', attention: 'Attention', info: 'Info' }; $('t-chk').querySelector('.n').textContent = bad || '';
+    $('chk').replaceChildren(...(C.length ? C.map(c => { const o = cur.job.ops[c.op], b = el('button', { class: 'row chk', onclick: () => { if (o) select(c.op, false); if (c.p) pin(c.p); } }); b.append(el('i'), el('span', {}, el('b', { class: c.lvl, text: lab[c.lvl] + (o ? ' · ' + (c.op + 1) + '. ' + o.name : '') }), el('small', { text: c.msg + (c.also.length ? ' · aussi étapes ' + c.also.slice(0, 12).join(', ') + (c.also.length > 12 ? '…' : '') : '') }))); b.firstChild.style.setProperty('--k', c.lvl === 'erreur' ? 'var(--err)' : c.lvl === 'attention' ? 'var(--warn)' : 'var(--mut)'); return b; }) : [el('p', { text: 'Rien à signaler sur la géométrie de ce fichier. Cela ne garantit pas qu\'il est sûr sur la machine.' })]), el('h2', { text: 'Ce qui est contrôlé' }), el('p', { text: 'Trous et rainures qui se croisent, trous en double, perçages hors du panneau ou qui traversent, matière restante, ordre du calibrage, passage sous le panneau, diamètre et longueur des outils saisis.' }), el('h2', { text: 'Ce qui n\'est PAS contrôlé' }), el('p', { text: 'Ventouses, butées, volume de la tête et des autres outils, limites des axes : ces données sont dans la machine, pas dans le fichier. Le bouton « Zones sans ventouse » montre où l\'outil passe sous le panneau.' }));
   }
   function toolTab() {
     const T = tools(), P = params(), used = new Set(cur.job.ops.filter(o => o.tool && o.geo.some(g => !(g.dia > 0) && (g.k !== 'area' || o.kind === 'poche'))).map(o => String(o.tool))), here = new Map(); cur.job.ops.forEach(o => { const k = CNC.toolKey(o); if (k && o.geo.length && !here.has(k)) here.set(k, o); }); const all = [...new Set([...here.keys(), ...Object.keys(T), ...Object.keys(P)])].sort((a, b) => a.localeCompare(b, 'fr', { numeric: true })), miss = [...used].filter(t => !(T[t] > 0)).length; $('t-tool').querySelector('.n').textContent = miss || '';
@@ -136,7 +137,7 @@
 
   /* ---------- Lecture ---------- */
   const stat = el('div', { id: 'stat', 'aria-live': 'off', style: 'font-size:14px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:1.45em' }); $('tl').parentNode.prepend(stat, el('div', { id: 'hud' }), el('div', { id: 'strip', 'aria-hidden': 'true', onclick: e => { const o = e.target.dataset.op; if (o !== undefined) playFrom(+o); } })); new ResizeObserver(() => { $('opts').style.bottom = $('play').offsetHeight + 10 + 'px'; }).observe($('play'));
-  const toolName = m => { const o = cur.job.ops[m.op], miss = o.tool && !(tools()[o.tool] > 0) && !(o.geo[0] && o.geo[0].dia > 0); return ' · ' + (o.kind === 'rainure' ? 'lame, largeur ' : o.kind === 'percage' || o.kind === 'chant' ? 'mèche Ø' : 'fraise Ø') + fmt(m.r * 2) + (o.tool ? ' (outil ' + o.tool + (miss ? ', diamètre à saisir' : '') + ')' : ''); };
+  const toolName = m => { const o = cur.job.ops[m.op], miss = o.tool && !(tools()[o.tool] > 0) && !(o.geo[0] && o.geo[0].dia > 0); return ' · ' + (o.geo[0] && o.geo[0].k === 'slit' ? 'disque Ø' : o.kind === 'rainure' ? 'lame, largeur ' : o.kind === 'percage' || o.kind === 'chant' ? 'mèche Ø' : 'fraise Ø') + fmt(m.r * 2) + (o.tool ? ' (outil ' + o.tool + (miss ? ', diamètre à saisir' : '') + ')' : ''); };
   function status() { const m = V && cur && cur.build.moves[V.index(V.time)]; stat.textContent = m ? (m.op + 1) + '. ' + cur.job.ops[m.op].name + (m.note ? ' · ' + m.note : '') + toolName(m) : cur ? 'Pièce terminée' : ''; hud(m); }
   function hud(m) {
     const h = $('hud'), p = V && V.tipPos(), o = m && cur.job.ops[m.op]; if (!m || !p) return h.replaceChildren(); const K = o.cutting, L = [];
@@ -144,13 +145,15 @@
     h.replaceChildren(...L.map(([a, b]) => el('div', {}, el('span', { text: a }), el('b', { text: b.replace('.', ',') }))));
   }
   function run() { V.sel = -1; $('go').textContent = 'Pause'; const on = playing; playing = performance.now(); if (!on) requestAnimationFrame(step); }
+  let under = false;                                       // regarde la face usinée quand la pièce est retournée
+  function side(o) { const u = !!o.flip; if (V && u !== under) { under = u; if (V.cam.pitch < 0 !== u) V.cam.pitch *= -1; V.draw(); } }
   function playFrom(i) {                                   // clic sur une étape : lecture 2 s avant son début
-    select(i, false); const o = cur.job.ops[i]; if (!V || !(o.t0 >= 0)) return;
-    pin(null); aim = i; V.seek(Math.max(0, o.t0 - 2 * $('spd').value)); run();
+    select(i, false); const o = cur.job.ops[i]; if (!V) return; if (!(o.t0 >= 0)) { stop(); select(i, false); pin(o.at || null); return; }
+    side(o); pin(null); aim = i; V.seek(Math.max(0, o.t0 - 2 * $('spd').value)); run();
   }
   function stop() { playing = 0; aim = -1; $('go').textContent = 'Lire'; if (cur) status(); }
   function step(t) { if (!playing) return; const dt = Math.max(0, Math.min(.1, (t - playing) / 1000)); playing = Math.max(1, t); V.seek(V.time + dt * $('spd').value); $('tl').value = 1000 * V.time / cur.build.total; follow(); status(); if (V.time >= cur.build.total) return stop(); requestAnimationFrame(step); }
-  function follow() { const i = V.index(V.time), m = cur.build.moves[i]; if (m && m.op >= aim) aim = -1; if (m && m.op !== sel && playing && aim < 0) { sel = m.op; card(sel); document.querySelectorAll('#ops .row').forEach(r => r.classList.toggle('sel', +r.dataset.op === sel)); const r = document.querySelector('#ops .row.sel'); if (r && !$('ops').hidden) r.scrollIntoView({ block: 'nearest' }); if (!$('code').hidden) code(); } }
+  function follow() { const i = V.index(V.time), m = cur.build.moves[i]; if (m && m.op >= aim) aim = -1; if (m && m.op !== sel && playing && aim < 0) { sel = m.op; card(sel); side(cur.job.ops[sel]); document.querySelectorAll('#ops .row').forEach(r => r.classList.toggle('sel', +r.dataset.op === sel)); const r = document.querySelector('#ops .row.sel'); if (r && !$('ops').hidden) r.scrollIntoView({ block: 'nearest' }); if (!$('code').hidden) code(); } }
   $('go').addEventListener('click', () => { if (!V || !cur || !cur.build.moves.length) return; if (playing) return stop(); if (V.time >= cur.build.total) V.seek(0); run(); });
   $('tl').addEventListener('input', e => { if (!V || !cur) return; stop(); V.seek(cur.build.total * e.target.value / 1000); status(); });
 

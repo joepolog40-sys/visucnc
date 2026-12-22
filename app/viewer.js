@@ -112,7 +112,7 @@
       }
       // Géométrie d'enlèvement : les mouvements du dessus puis ceux du dessous
       const big = build.moves.length > 4000, v = [[], []]; this.rng = [[], []];
-      build.moves.forEach((m, i) => { for (let f = 0; f < 2; f++) this.rng[f].push(v[f].length / 4); if (m.k !== 'cyl' && m.k !== 'move') this.tris(v[m.face === 'bottom' ? 1 : 0], m, 1, big ? 14 : 48); });
+      build.moves.forEach((m, i) => { for (let f = 0; f < 2; f++) this.rng[f].push(v[f].length / 4); if (m.k !== 'cyl' && m.k !== 'slit' && m.k !== 'move') this.tris(v[m.face === 'bottom' ? 1 : 0], m, 1, big ? 14 : 48); });
       for (let f = 0; f < 2; f++) this.rng[f].push(v[f].length / 4);
       const n0 = v[0].length, all = new Float32Array(n0 + v[1].length); all.set(v[0]); all.set(v[1], n0); this.base1 = n0 / 4; this.put(this.gH, all, 4);
       const w = []; this.wr = []; build.moves.forEach(m => { this.wr.push(w.length / 8); this.solid(w, m, 1, big ? 14 : 48); }); this.wr.push(w.length / 8); this.put(this.gF, w, 8);
@@ -140,6 +140,10 @@
     solid(o, m, f, N) {                                   // fonds et parois visibles d'un mouvement
       const id = m.op, S = this.job.stock, up = m.face !== 'bottom', nz = up ? 1 : -1, e = up ? S.t : 0, v = (x, y, z, a, b, c, k) => o.push(x, y, z, id, a, b, c, k);
       if (m.k === 'move' || m.k === 'drop') return;
+      if (m.k === 'slit') {                               // rainure de disque : ouverture sur le chant, large comme la corde
+        const u = m.u, d = f * Math.hypot(...m.b.map((k, i) => k - m.a[i])), c = Math.sqrt(Math.max(0, 2 * m.R * d - d * d)), n = [-u[1], u[0]], q = m.p.map((k, i) => k - u[i] * .12), P = (s, h) => [q[0] + n[0] * c * s, q[1] + n[1] * c * s, q[2] + m.h * h];
+        for (const p of [P(-1, -1), P(1, -1), P(1, 1), P(-1, -1), P(1, 1), P(-1, 1)]) v(p[0], p[1], p[2], -u[0], -u[1], -u[2], 3); return;
+      }
       if (m.k === 'cyl') {                                // perçage de chant : bouche du trou
         const u = m.u, q = Math.abs(u[2]) > .9 ? [1, 0, 0] : [0, 0, 1]; let r = [u[1] * q[2] - u[2] * q[1], u[2] * q[0] - u[0] * q[2], u[0] * q[1] - u[1] * q[0]]; const l = Math.hypot(...r); r = r.map(c => c / l);
         const s = [u[1] * r[2] - u[2] * r[1], u[2] * r[0] - u[0] * r[2], u[0] * r[1] - u[1] * r[0]], c = m.a.map((k, i) => k - u[i] * .12), P = a => c.map((k, i) => k + m.r * (Math.cos(a) * r[i] + Math.sin(a) * s[i]));
@@ -171,7 +175,7 @@
       if (n < this.done || this.partial !== undefined && this.partial > this.time) { this.clear(); this.done = 0; }
       gl.useProgram(this.pH.p); gl.uniform4f(this.pH.u.uS, S.x0, S.y0, S.x1 - S.x0, S.y1 - S.y0); gl.uniform1f(this.pH.u.uT, S.t); gl.viewport(0, 0, this.maps.w, this.maps.h); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LESS); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
       const cur = M[n], part = [[], []]; let tip = null; this.partial = undefined;
-      if (cur && this.time > cur.t0) { const f = (this.time - cur.t0) / cur.dur; this.partial = this.time; if (cur.k !== 'cyl' && cur.k !== 'move') this.tris(part[cur.face === 'bottom' ? 1 : 0], cur, f, 32); tip = { m: cur, f }; }
+      if (cur && this.time > cur.t0) { const f = (this.time - cur.t0) / cur.dur; this.partial = this.time; if (cur.k !== 'cyl' && cur.k !== 'slit' && cur.k !== 'move') this.tris(part[cur.face === 'bottom' ? 1 : 0], cur, f, 32); tip = { m: cur, f }; }
       this.tip = tip;
       for (let f = 0; f < 2; f++) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.maps.f[f]); gl.uniform1f(this.pH.u.uF, f);
@@ -224,6 +228,7 @@
         const A = Math.abs(W[2]) > .9 ? [1, 0, 0] : [0, 0, 1], X = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], V = X(W, A), l = Math.hypot(...V), Q = V.map(v => v / l), R = X(Q, W);
         gl.uniform3fv(U.uP, o); gl.uniform3fv(U.uU, R); gl.uniform3fv(U.uV, Q); gl.uniform3fv(U.uW, W); gl.uniform2f(U.uD, r, len); gl.uniform3fv(U.uC, col); gl.drawArrays(gl.TRIANGLES, 0, this.gT.n);
       };
+      if (op.geo[0] && op.geo[0].k === 'slit') { const h = op.geo[0].w; cyl([p[0], p[1], p[2] - h / 2], [0, 0, 1], q.r, h, C); cyl([p[0], p[1], p[2] + h / 2], [0, 0, 1], 14, 40, dark); return; }   // disque Clamex
       if (kind === 'rainure') {                           // lame de scie, axe horizontal
         const n = this.build.moves[op.cut], l = Math.hypot(n.b[0] - n.a[0], n.b[1] - n.a[1]) || 1, W = [-(n.b[1] - n.a[1]) / l, (n.b[0] - n.a[0]) / l, 0], R = 60, c = [p[0] - W[0] * q.r, p[1] - W[1] * q.r, p[2] + up * R];
         cyl(c, W, R, q.r * 2, C); cyl(c.map((v, i) => v - W[i] * 14), W, 14, q.r * 2 + 28, dark); return;
