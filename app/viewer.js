@@ -36,7 +36,7 @@
     vec3 W=uR*N; float li=abs(N.z)>.5?mix(.62,.93,W.z*.5+.5):.6+.28*max(0.,dot(W.xy,normalize(vec2(-.5,-.8))));
     if(k>.5&&k<1.5&&N.z>0.){ float r=max((uT-p.z)*.45,.6); float q=clamp((top(p.xy+vec2(r,0))-p.z)/r,0.,1.)+clamp((top(p.xy-vec2(r,0))-p.z)/r,0.,1.)+clamp((top(p.xy+vec2(0,r))-p.z)/r,0.,1.)+clamp((top(p.xy-vec2(0,r))-p.z)/r,0.,1.); li*=1.-.09*q; }
     if(k>1.5&&k<2.5) li*=.95-.2*clamp((uT-p.z)/uT,0.,1.);
-    if(k>2.5) li=.5;
+    if(k>2.5){ li=1.; c=abs(vId-uSel)<.5?uAcc*.55:mix(vec3(.10,.075,.055),c*.45,uTint*.6); }
     if(face){ float z=N.z>0.?uT-e*2.:e*2.; vec2 u=vec2(uPx,0.); if(!full(p.xy+u,z)||!full(p.xy-u,z)||!full(p.xy+u.yx,z)||!full(p.xy-u.yx,z)) li*=.55; }
     o=vec4(c*li,1.); }`;
   const VS_L = `#version 300 es
@@ -49,7 +49,7 @@
   in vec3 a; in vec3 n; uniform mat4 uVP; uniform mat3 uR; uniform vec3 uP,uU,uV,uW; uniform vec2 uD; out vec3 vN;
   void main(){ vec3 p=uP+(uU*a.x+uV*a.y)*uD.x+uW*a.z*uD.y; vN=uR*(uU*n.x+uV*n.y+uW*n.z); gl_Position=uVP*vec4(p,1.); }`;
   const FS_T = `#version 300 es
-  precision highp float; in vec3 vN; uniform vec3 uC; out vec4 o; void main(){ float d=.55+.45*max(0.,dot(normalize(vN),normalize(vec3(-.4,-.5,.8)))); o=vec4(uC*d,1.); }`;
+  precision highp float; in vec3 vN; uniform vec3 uC; uniform float uA; out vec4 o; void main(){ float d=.55+.45*max(0.,dot(normalize(vN),normalize(vec3(-.4,-.5,.8)))); o=vec4(uC*d,uA); }`;
   const M4 = {
     mul(a, b) { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3]; return o; },
     persp(f, a, n, z) { const t = 1 / Math.tan(f / 2); return new Float32Array([t / a, 0, 0, 0, 0, t, 0, 0, 0, 0, (z + n) / (n - z), -1, 0, 0, 2 * z * n / (n - z), 0]); },
@@ -123,6 +123,7 @@
       const l = Math.max(30, Math.min(W, H) * .16), ax = []; for (let i = 0; i < 3; i++) { const e = [S.x0 * 0, 0, 0]; e[i] = l * (i === 2 ? .8 : 1); ax.push(0, 0, 0, i, ...e, i); } this.axLen = l; this.put(this.gA, ax, 4);
       const rows = Math.max(1, Math.ceil(job.ops.length / 1024)), kd = new Uint8Array(4096 * rows); job.ops.forEach((o, i) => { const c = this.colors.kinds[Math.max(0, KINDS.indexOf(o.kind))]; for (let q = 0; q < 3; q++) kd[i * 4 + q] = c[q] * 255; });
       gl.bindTexture(gl.TEXTURE_2D, this.tKind); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1024, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, kd); this.nearest();
+      { const side = [0, 0]; job.ops.forEach(o => { if (!o.off) o.geo.forEach(g => { if ((g.k === 'hole' || g.k === 'slit') && Math.abs(g.dir[0]) > .9) side[g.dir[0] > 0 ? 0 : 1]++; }); }); this.isoYaw = side[0] ? -.9 : side[1] ? .9 : -.5; }   // vue 3D tournée vers les perçages de chant
       this.done = 0; this.clear(); this.flips = build.moves.filter(m => m.k === 'flip' && m.turn); this.time = keep ? Math.min(this.time, build.total) : build.total; if (this.time >= build.total) this.rest = true; this.carve(); if (!keep) this.view('iso'); else this.draw();
     }
     nearest() { const gl = this.gl; for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.NEAREST); }
@@ -169,6 +170,11 @@
     /* Position de la pointe de l'outil, pour l'affichage en direct et la vue rapprochée. */
     tipPos() { const t = this.tip; return t ? t.m.a.map((v, i) => v + (t.m.b[i] - v) * t.f) : null; }
     look(p, d) { this.cam.c = p.slice(); this.cam.dist = d || 220; if (Math.abs(this.cam.pitch) > 1.3) this.cam.pitch = .7; this.draw(); }
+    /* Tourne la vue vers le chant usiné s'il est caché. u = sens de travail de l'outil. */
+    showSide(u) {
+      const R = this.model(), n = [0, 1].map(i => -(R[i] * u[0] + R[4 + i] * u[1] + R[8 + i] * u[2])), c = this.cam, cp = Math.cos(c.pitch), see = (Math.sin(c.yaw) * n[0] - Math.cos(c.yaw) * n[1]) * cp;
+      if (see > .45) return; c.yaw = Math.atan2(n[0], -n[1]) + (n[0] > .5 ? -.55 : .55); c.pitch = .5; if (!this.follow) this.fit(); this.draw();
+    }
     setFollow(on) { this.follow = on; if (on) { this.back = { ...this.cam, c: this.cam.c.slice() }; this.cam.dist = 260; this.cam.pitch = .75; } else if (this.back) { Object.assign(this.cam, this.back); this.back = null; } this.draw(); }
     /* Pièce retournée par l'opérateur : la pièce tourne, l'outil et la machine ne bougent pas. */
     model() {
@@ -199,7 +205,7 @@
     box() { return this.rawView || !this.job.fin ? this.job.stock : this.job.fin; }
     view(k) {
       const S = this.box(), c = this.cam; c.c = [(S.x0 + S.x1) / 2, (S.y0 + S.y1) / 2, S.t / 2];
-      const V = { iso: [-.5, .82], dessus: [0, 1.5707], dessous: [0, -1.5707], avant: [0, .12], droite: [Math.PI / 2, .12] }[k] || [-.5, .82]; c.yaw = V[0]; c.pitch = V[1]; this.fit(); this.draw();
+      const V = { iso: [-.5, .82], dessus: [0, 1.5707], dessous: [0, -1.5707], avant: [0, .12], droite: [Math.PI / 2, .12], gauche: [-Math.PI / 2, .12], arriere: [Math.PI, .12] }[k] || [-.5, .82]; if (k === 'iso' || !k) { V[0] = this.isoYaw || -.5; if (Math.abs(V[0]) > .6) V[1] = .55; } c.yaw = V[0]; c.pitch = V[1]; this.fit(); this.draw();
     }
     fit() {                                               // recule jusqu'à ce que les 8 coins tiennent dans la vue
       const S = this.box(), c = this.cam, asp = (this.cv.clientWidth || 1) / (this.cv.clientHeight || 1), f = Math.tan(.3), cp = Math.cos(c.pitch), dir = [Math.sin(c.yaw) * cp, -Math.cos(c.yaw) * cp, Math.sin(c.pitch)];
@@ -228,17 +234,30 @@
       if (this.paths && this.gL.n) { gl.uniform1f(this.pL.u.uB, .2); gl.uniform1f(this.pL.u.uSel, this.sel); gl.uniform1f(this.pL.u.uAl, .75); gl.uniform3fv(this.pL.u.uC, C.line); gl.uniform3fv(this.pL.u.uC2, C.acc); gl.bindVertexArray(this.gL.v); gl.drawArrays(gl.LINES, 0, this.gL.n); gl.uniform1f(this.pL.u.uAl, .16); gl.depthMask(false); gl.depthFunc(gl.GREATER); gl.drawArrays(gl.LINES, 0, this.gL.n); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); }
       if (this.low && this.gZ.n) { gl.uniform1f(this.pL.u.uB, 0); gl.uniform1f(this.pL.u.uSel, -1); gl.uniform1f(this.pL.u.uAl, .6); gl.uniform3fv(this.pL.u.uC, [.85, .1, .08]); gl.depthFunc(gl.LESS); gl.bindVertexArray(this.gZ.v); gl.drawArrays(gl.TRIANGLES, 0, this.gZ.n); gl.depthFunc(gl.LEQUAL); }
       gl.disable(gl.DEPTH_TEST); gl.uniform1f(this.pL.u.uB, 0); gl.uniform1f(this.pL.u.uSel, -1); gl.uniform1f(this.pL.u.uAl, 1); gl.uniformMatrix4fv(this.pL.u.uVP, false, m.V0); gl.uniform3fv(this.pL.u.uE, m.e0); gl.bindVertexArray(this.gA.v); [[.85, .12, .1], [.05, .55, .2], [.05, .3, .9]].forEach((c, i) => { gl.uniform3fv(this.pL.u.uC, c); gl.drawArrays(gl.LINES, i * 2, 2); });
+      if (this.hidden) this.drawHidden(gl, m.VP);
       if (this.tip && this.tip.m.k !== 'drop' && this.tip.m.k !== 'flip') this.drawTool(gl, m.VP);
       gl.bindVertexArray(null); this.onChange(this);
+    }
+    cylinder(gl, U) {
+      return (o, W, r, len, col) => {
+        const A = Math.abs(W[2]) > .9 ? [1, 0, 0] : [0, 0, 1], X = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], V = X(W, A), l = Math.hypot(...V), Q = V.map(v => v / l), R = X(Q, W);
+        gl.uniform3fv(U.uP, o); gl.uniform3fv(U.uU, R); gl.uniform3fv(U.uV, Q); gl.uniform3fv(U.uW, W); gl.uniform2f(U.uD, r, len); gl.uniform3fv(U.uC, col); gl.drawArrays(gl.TRIANGLES, 0, this.gT.n);
+      };
+    }
+    /* Perçages et rainures de chant vus à travers le bois. */
+    drawHidden(gl, VP) {
+      const U = this.pT.u, M = this.build.moves; gl.useProgram(this.pT.p); gl.uniformMatrix4fv(U.uVP, false, VP); gl.uniformMatrix3fv(U.uR, false, this.last.R3); gl.bindVertexArray(this.gT.v); gl.disable(gl.DEPTH_TEST); gl.uniform1f(U.uA, .42); const cyl = this.cylinder(gl, U);
+      for (let i = 0; i <= this.done && i < M.length; i++) {
+        const m = M[i]; if (m.k !== 'cyl' && m.k !== 'slit') continue; const f = i < this.done ? 1 : this.tip && this.tip.m === m ? this.tip.f : 0; if (!f) continue; const l = Math.hypot(...m.b.map((v, q) => v - m.a[q])) * f, col = m.op === this.sel ? this.colors.acc : [.75, .16, .1];
+        if (m.k === 'cyl') cyl(m.a, m.u, m.r, l, col); else { const c = Math.sqrt(Math.max(0, 2 * m.R * l - l * l)); for (let q = -4; q <= 4; q++) { const x = q / 4.5 * c, e = Math.sqrt(m.R * m.R - x * x) - (m.R - l); cyl(m.p.map((v, w) => v + [-m.u[1], m.u[0], 0][w] * x), m.u, m.h, Math.max(.1, e), col); } }
+      }
+      gl.enable(gl.DEPTH_TEST);
     }
     /* Outil en cours : mèche, tête à charnière, fraise ou lame, au diamètre réel. Longueurs et porte-outil sont indicatifs. */
     drawTool(gl, VP) {
       const t = this.tip, q = t.m, T = this.job.stock.t, op = this.job.ops[q.op], kind = op.kind, p = q.a.map((v, i) => v + (q.b[i] - v) * t.f), up = q.face === 'bottom' ? -1 : 1, C = this.colors.tool, dark = C.map(v => v * .45), U = this.pT.u;
-      gl.enable(gl.DEPTH_TEST); gl.useProgram(this.pT.p); gl.uniformMatrix4fv(U.uVP, false, VP); gl.uniformMatrix3fv(U.uR, false, this.last.R3); gl.bindVertexArray(this.gT.v);
-      const cyl = (o, W, r, len, col) => {
-        const A = Math.abs(W[2]) > .9 ? [1, 0, 0] : [0, 0, 1], X = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], V = X(W, A), l = Math.hypot(...V), Q = V.map(v => v / l), R = X(Q, W);
-        gl.uniform3fv(U.uP, o); gl.uniform3fv(U.uU, R); gl.uniform3fv(U.uV, Q); gl.uniform3fv(U.uW, W); gl.uniform2f(U.uD, r, len); gl.uniform3fv(U.uC, col); gl.drawArrays(gl.TRIANGLES, 0, this.gT.n);
-      };
+      gl.enable(gl.DEPTH_TEST); gl.useProgram(this.pT.p); gl.uniformMatrix4fv(U.uVP, false, VP); gl.uniformMatrix3fv(U.uR, false, this.last.R3); gl.uniform1f(U.uA, 1); gl.bindVertexArray(this.gT.v);
+      const cyl = this.cylinder(gl, U);
       if (op.geo[0] && op.geo[0].k === 'slit') { const h = op.geo[0].w; cyl([p[0], p[1], p[2] - h / 2], [0, 0, 1], q.r, h, C); cyl([p[0], p[1], p[2] + h / 2], [0, 0, 1], 14, 40, dark); return; }   // disque Clamex
       if (kind === 'rainure') {                           // lame de scie, axe horizontal
         const n = this.build.moves[op.cut], l = Math.hypot(n.b[0] - n.a[0], n.b[1] - n.a[1]) || 1, W = [-(n.b[1] - n.a[1]) / l, (n.b[0] - n.a[0]) / l, 0], R = 60, c = [p[0] - W[0] * q.r, p[1] - W[1] * q.r, p[2] + up * R];

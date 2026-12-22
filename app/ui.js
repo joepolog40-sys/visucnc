@@ -48,7 +48,7 @@
     cur.build = CNC.build(cur.job, tools(), params()); pin(null); $('oLow').hidden = true; const S = cur.job.fin || cur.job.stock;
     $('file').replaceChildren(el('b', { text: cur.name }), ' · ' + [S.x1 - S.x0, S.y1 - S.y0, S.t].map(fmt).join(' × ') + ' mm · ' + cur.conn.nom + (cur.conn.etat === 'Expérimental' ? ' (expérimental)' : ''));
     const raw = cur.job.fin && (cur.job.fin.x1 !== cur.job.stock.x1 || cur.job.fin.y1 !== cur.job.stock.y1 || cur.job.stock.x0 || cur.job.stock.y0); $('oRaw').hidden = !raw;
-    if (V) { V.load(cur.job, cur.build, keep); $('oLow').hidden = !V.hasLow; } $('tl').value = 1000; if (V && keep) V.seek(cur.build.total); ops(); checks(); toolTab(); code(); strip(); shown = -2; card(sel); status();
+    $('oHid').hidden = !cur.build.moves.some(m => m.k === 'cyl' || m.k === 'slit'); if (V) { V.load(cur.job, cur.build, keep); $('oLow').hidden = !V.hasLow; } $('tl').value = 1000; if (V && keep) V.seek(cur.build.total); ops(); checks(); toolTab(); code(); strip(); shown = -2; card(sel); status();
   }
 
   /* ---------- Onglets ---------- */
@@ -147,20 +147,21 @@
     h.replaceChildren(...L.map(([a, b]) => el('div', {}, el('span', { text: a }), el('b', { text: b.replace('.', ',') }))));
   }
   function run() { V.sel = -1; $('go').textContent = 'Pause'; const on = playing; playing = performance.now(); if (!on) requestAnimationFrame(step); }
+  const chant = o => { if (o.kind === 'chant' && o.geo[0]) V.showSide(o.geo[0].dir); };
   function playFrom(i) {                                   // clic sur une étape : lecture 2 s avant son début
     select(i, false); const o = cur.job.ops[i]; if (!V) return; if (!(o.t0 >= 0)) { stop(); select(i, false); pin(o.at || null); return; }
-    pin(null); aim = i; V.seek(Math.max(0, o.t0 - 2 * $('spd').value)); run();
+    pin(null); aim = i; V.seek(Math.max(0, o.t0 - 2 * $('spd').value)); chant(o); run();
   }
   function stop() { playing = 0; aim = -1; $('go').textContent = 'Lire'; if (cur) status(); }
   function step(t) { if (!playing) return; const dt = Math.max(0, Math.min(.1, (t - playing) / 1000)); playing = Math.max(1, t); V.seek(V.time + dt * $('spd').value); $('tl').value = 1000 * V.time / cur.build.total; follow(); status(); if (V.time >= cur.build.total) return stop(); requestAnimationFrame(step); }
-  function follow() { const i = V.index(V.time), m = cur.build.moves[i]; if (m && m.op >= aim) aim = -1; if (m && m.op !== sel && playing && aim < 0) { sel = m.op; card(sel); document.querySelectorAll('#ops .row').forEach(r => r.classList.toggle('sel', +r.dataset.op === sel)); const r = document.querySelector('#ops .row.sel'); if (r && !$('ops').hidden) r.scrollIntoView({ block: 'nearest' }); if (!$('code').hidden) code(); } }
+  function follow() { const i = V.index(V.time), m = cur.build.moves[i]; if (m && m.op >= aim) aim = -1; if (m && m.op !== sel && playing && aim < 0) { sel = m.op; card(sel); if (V.follow) chant(cur.job.ops[sel]); document.querySelectorAll('#ops .row').forEach(r => r.classList.toggle('sel', +r.dataset.op === sel)); const r = document.querySelector('#ops .row.sel'); if (r && !$('ops').hidden) r.scrollIntoView({ block: 'nearest' }); if (!$('code').hidden) code(); } }
   $('go').addEventListener('click', () => { if (!V || !cur || !cur.build.moves.length) return; if (playing) return stop(); if (V.time >= cur.build.total) V.seek(0); run(); });
   $('tl').addEventListener('input', e => { if (!V || !cur) return; stop(); V.seek(cur.build.total * e.target.value / 1000); status(); });
 
   /* ---------- Commandes ---------- */
-  [['iso', '3D'], ['dessus', 'Dessus'], ['dessous', 'Dessous'], ['avant', 'Avant'], ['droite', 'Droite']].forEach(([k, l]) => $('views').append(el('button', { text: l, onclick: () => V && cur && V.view(k) })));
+  [['iso', '3D'], ['dessus', 'Dessus'], ['dessous', 'Dessous'], ['avant', 'Avant'], ['arriere', 'Arrière'], ['gauche', 'Gauche'], ['droite', 'Droite']].forEach(([k, l]) => $('views').append(el('button', { text: l, onclick: () => V && cur && V.view(k) })));
   const tog = (id, f) => $(id).addEventListener('click', e => { const on = e.currentTarget.getAttribute('aria-pressed') !== 'true'; e.currentTarget.setAttribute('aria-pressed', on); if (V) { f(on); V.draw(); } });
-  tog('oPath', on => V.paths = on); tog('oTint', on => V.tint = on ? 1 : 0); tog('oRaw', on => { V.rawView = on; }); tog('oLow', on => { V.low = on; if (on) { stop(); V.rest = true; V.view('dessous'); } }); tog('oFol', on => { pin(null); V.setFollow(on); });
+  tog('oPath', on => V.paths = on); tog('oTint', on => V.tint = on ? 1 : 0); tog('oRaw', on => { V.rawView = on; }); tog('oLow', on => { V.low = on; if (on) { stop(); V.rest = true; V.view('dessous'); } }); tog('oHid', on => { V.hidden = on; }); tog('oFol', on => { pin(null); V.setFollow(on); });
   if (V) V.onPick = i => { select(i, false); };
   $('conn').append(el('option', { value: '', text: 'Format automatique' }), ...CNC.connectors.map(c => el('option', { value: c.id, text: c.nom + (c.etat === 'Expérimental' ? ' – expérimental' : '') }))); $('conn').addEventListener('change', () => { if (cur && !demoTools) load(cur.name, cur.text, { opt: cur.opt }); });
   $('demo').append(...Object.entries(CNC.samples).map(([k]) => el('option', { value: k, text: 'Exemple ' + CNC.connectors.find(c => c.id === k).nom.split(' ')[0] }))); $('demo').addEventListener('change', e => { const k = e.target.value; if (k) demo(k); });
