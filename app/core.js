@@ -186,7 +186,8 @@
         if (d > 0) return d;
         unknown.add(op.tool || '?'); return 0;
       };
-      let noTool = false;
+      let noTool = false; const Zm = z => op.flip ? T - z : z;
+      if (op.stop) { const f = job.fin || S, c = [(f.x0 + f.x1) / 2, (f.y0 + f.y1) / 2, T / 2]; moves.push({ op: oi, k: 'flip', turn: op.turn || '', c, u: [0, 0, -1], face: 'top', a: c, b: c, r: 0, dur: op.turn ? 3 : 1, note: op.turn ? 'retournement par l\'opérateur' : 'intervention de l\'opérateur' }); head = pos = null; }
       if (!op.off) for (const g of op.geo) {
         if (g.k === 'hole') {
           let d = diaOf(g); if (!d) { noTool = true; d = 5; }
@@ -240,7 +241,7 @@
             low = Math.min(low, deep(pts[i][2])); if (inside(pts[i][0], pts[i][1], d / 2)) touch = true;
             if (i) {
               const l = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1], pts[i][2] - pts[i - 1][2]); len += l;
-              if (l > 1e-7) moves.push({ op: oi, k: 'line', face, a: pts[i - 1], b: pts[i], r: d / 2, dur: tm(l), note: (i <= (g.leadIn || 0) ? 'entrée' : i >= pts.length - (g.leadOut || 0) ? 'sortie' : 'fraisage') + ' · Z ' + F(pts[i][2]) });
+              if (l > 1e-7) moves.push({ op: oi, k: 'line', face, a: pts[i - 1], b: pts[i], r: d / 2, dur: tm(l), note: (i <= (g.leadIn || 0) ? 'entrée' : i >= pts.length - (g.leadOut || 0) ? 'sortie' : 'fraisage') + ' · Z ' + F(Zm(pts[i][2])) });
               if (!touch && g.pts.length === 2) touch = CNC.crosses(pts[i - 1], pts[i], S);
             }
           }
@@ -254,7 +255,7 @@
           const face = g.face || 'top';
 const top = face === 'top' ? T : 0, ax = [0, 0, face === 'top' ? -1 : 1];
           let d = g.pocket ? diaOf(op.tool ? {} : g) : g.dia || 4; if (g.pocket && !d) { noTool = true; d = Math.min(8, g.pocket.l, g.pocket.b); }
-          if (g.pocket) g.d = d; const run = g.pocket && CNC.pocket({ ...g.pocket, top, up: face === 'bottom' }, d);
+          if (g.pocket) g.d = d; const run = g.pocket && CNC.pocket({ ...g.pocket, top, up: face === 'bottom', zm: Zm }, d);
           if (run) {                                       // poche : vrai parcours de fraise
             let at = null, pass = 0; back.top = [0, 0, top];
             for (const s of run) {
@@ -266,7 +267,7 @@ const top = face === 'top' ? T : 0, ax = [0, 0, face === 'top' ? -1 : 1];
             if (g.pocket.rd < d / 2 - .01) say('info', oi, 'Rayon d\'angle ' + F(g.pocket.rd) + ' plus petit que la fraise : l\'angle aura un rayon de ' + F(d / 2));
           } else if (g.slot) {                             // rainure : la lame avance d'un bout à l'autre
             const m0 = [(g.poly[0][0] + g.poly[3][0]) / 2, (g.poly[0][1] + g.poly[3][1]) / 2], m1 = [(g.poly[1][0] + g.poly[2][0]) / 2, (g.poly[1][1] + g.poly[2][1]) / 2], l = Math.hypot(m1[0] - m0[0], m1[1] - m0[1]);
-            const full = face === 'top' ? T - g.z : g.z, zs = g.score > 0 && g.score < full ? [[face === 'top' ? T - g.score : g.score, 'incision · prof. ' + F(g.score)], [g.z, 'sciage · Z ' + F(g.z)]] : [[g.z, 'sciage · Z ' + F(g.z)]];
+            const full = face === 'top' ? T - g.z : g.z, zs = g.score > 0 && g.score < full ? [[face === 'top' ? T - g.score : g.score, 'incision · prof. ' + F(g.score)], [g.z, 'sciage · Z ' + F(Zm(g.z))]] : [[g.z, 'sciage · Z ' + F(Zm(g.z))]];
             for (const [z, note] of zs) { const e = [m0[0], m0[1], top]; back.top = e; go(oi, ax, e, d / 2); moves.push({ op: oi, k: 'slot', face, poly: g.poly, a: [m0[0], m0[1], z], b: [m1[0], m1[1], z], r: d / 2, dur: tm(l), note }); back(oi, ax, [m1[0], m1[1], z], d / 2); }
           } else {
             if (g.pocket) say('erreur', oi, 'La fraise Ø' + F(d) + ' est trop grosse pour cette poche');
@@ -284,8 +285,9 @@ const top = face === 'top' ? T : 0, ax = [0, 0, face === 'top' ? -1 : 1];
     CNC.collide(job, moves, say, F, tools);
     let t = 0; moves.forEach(m => { m.t0 = t; t += m.dur; m.t1 = t; });
     job.ops.forEach(o => { o.t0 = o.cut >= 0 ? moves[o.cut].t0 : -1; o.time = o.last > o.first ? moves[o.last - 1].t1 - moves[o.first].t0 : 0; });
+    const hand = moves.reduce((q, m) => q + (m.k === 'flip' ? m.dur : 0), 0);
     const rank = { erreur: 0, attention: 1, info: 2 }; checks.sort((a, b) => rank[a.lvl] - rank[b.lvl] || a.op - b.op);
-    return { moves, checks, total: t, unknown: [...unknown] };
+    return { moves, checks, total: t, cycle: t - hand, unknown: [...unknown] };
   };
   /* ---------- Collisions et erreurs entre usinages ----------
      Géométrie seule : la position des ventouses, des butées et le volume du groupe ne sont pas dans le fichier. */
@@ -358,7 +360,7 @@ const top = face === 'top' ? T : 0, ax = [0, 0, face === 'top' ? -1 : 1];
       for (let i = 0; i <= n; i++) {
         const w = h * i / n; let p = i === 0 || w < .01 ? [[-ex, -ey], [ex, ey]] : CNC.roundRect(0, 0, 2 * (ex + w), 2 * (ey + w), Math.max(0, (k.rd || 0) - r) * i / n, 0);
         if (i && w >= .01) { p.push(p[0].slice()); if (!k.ccw) p.reverse(); } else if (i) continue;
-        out.push({ z, pts: p.map(c => k.map(c[0], c[1])), note: (np > 1 ? 'passe ' + q + '/' + np + ' · ' : '') + (i ? 'tour ' + i + '/' + n : 'ouverture au centre') + ' · Z ' + Math.round(z * 100) / 100, pass: q });
+        out.push({ z, pts: p.map(c => k.map(c[0], c[1])), note: (np > 1 ? 'passe ' + q + '/' + np + ' · ' : '') + (i ? 'tour ' + i + '/' + n : 'ouverture au centre') + ' · Z ' + Math.round((k.zm ? k.zm(z) : z) * 100) / 100, pass: q });
       }
     }
     return out;

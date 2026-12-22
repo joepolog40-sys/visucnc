@@ -147,7 +147,7 @@
           });
           s.sub = [file, s.sub].filter(Boolean).join(' · '); s.line = b.line; s.end = b.end; delete s.extra; job.ops.push(s);
         });
-        if (flip) job.ops.slice(oi).forEach(turned);
+        if (flips.length) job.ops.slice(oi).forEach(turned);
         sub.notes.forEach(n => note(file + ' : ' + n.msg, n.op === undefined ? undefined : base + n.op, n.lvl)); return;
       }
       op.missing = file; { const g = (...k) => { for (const n of k) if (va[n] !== undefined) return va[n]; }, x = g('X', 'XA', 'x'), y = g('Y', 'YA', 'y'); if (x !== undefined && y !== undefined) { op.sub += ' · X ' + x + ' Y ' + y; op.at = F.pt(M, [x + dx, y + dy, T / 2]); } if (o.MNM) op.name = 'Composant ' + o.MNM; }
@@ -169,12 +169,17 @@
       op.unsupported = true; note('Composant « ' + (file || '?') + ' » : ses usinages sont dans un autre fichier. L\'ajouter dans « Outils » pour les voir', oi, 'erreur'); if (op.at) job.notes[job.notes.length - 1].p = op.at;
     }
 
-    let flip = false;
-    const turned = op => op.geo.forEach(g => {             // pièce retournée gauche-droite : X et Z inversés, usinage par l'autre face
-      const P = p => [L - p[0], p[1], T - p[2]]; op.flip = true; g.face = 'bottom';
-      if (g.k === 'hole' || g.k === 'slit') { g.p = P(g.p); g.dir = [-g.dir[0], g.dir[1], -g.dir[2]]; } else if (g.k === 'path') { g.pts = g.pts.map(P); g.comp = -g.comp; }
-      else { g.poly = g.poly.map(p => [L - p[0], p[1]]); g.z = T - g.z; if (g.pocket) { const f = g.pocket.map; g.pocket.map = (x, y) => { const q = f(x, y); return [L - q[0], q[1]]; }; } }
+    const flips = [], macros = B.filter(b => b.t === 'macro');
+    /* Pièce retournée : on ramène l'usinage dans le repère de la pièce d'origine, retournement par retournement.
+       'x' = de gauche à droite (le bord gauche passe à droite), 'y' = d'avant en arrière. */
+    const turned = op => { for (let q = flips.length - 1; q >= 0; q--) turn(op, flips[q]); op.flip = flips.length % 2 === 1; };
+    const turn = (op, ax) => op.geo.forEach(g => {
+      const X = v => ax === 'x' ? L - v : v, Y = v => ax === 'y' ? Br - v : v, P = p => [X(p[0]), Y(p[1]), T - p[2]]; g.face = g.face === 'bottom' ? 'top' : 'bottom';
+      if (g.k === 'hole' || g.k === 'slit') { g.p = P(g.p); g.dir = [ax === 'x' ? -g.dir[0] : g.dir[0], ax === 'y' ? -g.dir[1] : g.dir[1], -g.dir[2]]; } else if (g.k === 'path') { g.pts = g.pts.map(P); g.comp = -g.comp; }
+      else { g.poly = g.poly.map(p => [X(p[0]), Y(p[1])]); g.z = T - g.z; if (g.pocket) { const f = g.pocket.map; g.pocket.map = (x, y) => { const q = f(x, y); return [X(q[0]), Y(q[1])]; }; } }
     });
+    // Sens du retournement : le bord de référence reste contre la butée. Zéro à droite (repère 1) = gauche-droite, zéro derrière (repère 3) = avant-arrière.
+    const axisAfter = b => { let r = 0, f = 0; for (const m of macros.slice(macros.indexOf(b) + 1)) { if (m.id === 117) break; const k = num(obj(m.kv).KO); if (k === '1' || k === '2') r++; else if (k === '3') f++; } return f > r ? 'y' : 'x'; };
     B.filter(b => b.t === 'macro').forEach(b => {
       const o = obj(b.kv);
       if (b.id === 100) return;
@@ -244,13 +249,13 @@
           if (b.id === 139) { component(b, o, op, oi); return; }
           if (b.id === 117) {
             op.stop = true; op.sub = o.KM || o.MNM || ''; op.name = 'Arrêt machine';
-            if (/flip|turn|wend|umdreh|retourn|girar|volt/i.test(op.sub)) { flip = !flip; op.name = 'Arrêt : retourner la pièce'; note('La pièce est retournée ici. Retournement supposé de gauche à droite : à confirmer sur la machine', oi); }
+            if (/flip|turn|wend|umdreh|retourn|girar|volt/i.test(op.sub)) { op.turn = axisAfter(b); flips.push(op.turn); op.name = 'Retourner la pièce'; op.info = op.turn === 'x' ? 'de gauche à droite' : 'd\'avant en arrière'; note('Retourner la pièce ' + op.info + ' (sens déduit du point zéro utilisé ensuite)', oi, 'info'); }
             return;
           }
           op.unsupported = true; note('Macro ' + op.macro + ' non simulée : ses usinages n\'apparaissent pas en 3D', oi, 'erreur');
         }
         for (const g of op.geo) if ((g.pts || g.poly || [[...g.p, g.depth]]).some(p => p.some(v => !isFinite(v)))) throw new Error('une coordonnée manque');
-        if (flip) turned(op);
+        if (flips.length) turned(op);
       } catch (e) { op.geo = []; op.unsupported = true; note(op.name + ' non simulé : ' + e.message, oi, 'erreur'); }
     });
     return job;
