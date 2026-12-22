@@ -5,7 +5,7 @@
 (function (root) {
   'use strict';
   const CNC = root.CNC;
-  const F = v => (Math.round(v * 100) / 100).toString().replace('.', ',');
+  const F = CNC.fr;
   const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   const unit = a => {

@@ -5,6 +5,8 @@ const fs = require('fs'),
   assert = require('assert');
 for (const f of [
   'core.js',
+  'simulation.js',
+  'controls.js',
   'connectors/woodwop.js',
   'connectors/biesse.js',
   'connectors/scm.js',
