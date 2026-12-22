@@ -167,6 +167,7 @@
   /* Plus gros diamètre possible d'après les angles intérieurs et la largeur des poches. */
   CNC.toolLimit = op => { let d = Infinity; op.geo.forEach(g => { if (g.k === 'path' && g.rin > 0) d = Math.min(d, 2 * g.rin); if (g.pocket) d = Math.min(d, g.pocket.l, g.pocket.b, g.pocket.rd > .5 ? 2 * g.pocket.rd : Infinity); }); return d; };
   CNC.build = function (job, tools, params) {
+    job.web = null;
     const lim = {}, limOf = op => { const k = op.tool; return k ? lim[k] : op.limit; }; job.ops.forEach(o => { o.limit = CNC.toolLimit(o); if (o.tool && !o.off) lim[o.tool] = Math.min(lim[o.tool] || Infinity, o.limit); });
     const S = job.stock, T = S.t, moves = [], checks = [], unknown = new Set(), noDia = new Map(), F = v => (Math.round(v * 100) / 100).toString().replace('.', ',');
     const say = (lvl, op, msg, p) => { const d = checks.find(c => c.op === op && c.base === msg); if (d) { d.n++; d.msg = msg + ' (×' + d.n + ')'; } else checks.push({ lvl, op, msg, base: msg, n: 1, p }); };
@@ -222,7 +223,17 @@
           const q = g.tilt * Math.PI / 180, tan = Math.tan(q), ax = [0, 0, -1], tip = (p, z) => [p[0] + g.h[0] * (T - z) * tan, p[1] + g.h[1] * (T - z) * tan, z]; g.d = g.nb; if (tools[op.tool] > 100) op.blade = tools[op.tool] / 2;
           for (const [z, note] of g.score > 0 && g.score < T - g.z ? [[T - g.score, 'incision · prof. ' + F(g.score)], [g.z, 'sciage incliné · Z ' + F(g.z)]] : [[g.z, 'sciage incliné · Z ' + F(g.z)]]) {
             const A = tip(g.a, z), B2 = tip(g.b, z), up = [A[0], A[1], T + 10]; back.top = up; go(oi, ax, up, g.nb / 2); moves.push({ op: oi, k: 'line', face: 'top', skip: true, a: up, b: A, r: g.nb / 2, dur: tm(T + 10 - z, DIP), lead: true, note: 'plongée hors du bois' });
-            moves.push({ op: oi, k: 'bevel', face: 'top', a: A, b: B2, h: g.h, tan, w: g.nb * Math.cos(q), dz: g.nb * Math.sin(q), T, r: g.nb / 2, dur: tm(Math.hypot(B2[0] - A[0], B2[1] - A[1])), note }); back(oi, ax, B2, g.nb / 2);
+            moves.push({ op: oi, k: 'bevel', face: 'top', a: A, b: B2, h: g.h, tan, w: g.nb * Math.cos(q), dz: g.nb * Math.sin(q), T, nb: g.nb, geo: g, r: g.nb / 2, dur: tm(Math.hypot(B2[0] - A[0], B2[1] - A[1])), note }); back(oi, ax, B2, g.nb / 2);
+          }
+          // Le bois au-dessus du trait : chute libre au bord, ou coin entre deux coupes opposées
+          { const m = moves.filter(x => x.k === 'bevel').pop(), o = CNC.kerf(m, 1), side = p => (p[0] - o.o[0]) * g.h[0] + (p[1] - o.o[1]) * g.h[1], S1 = S; let v = null, web = 0;
+            if (Math.max(...[[S1.x0, S1.y0], [S1.x1, S1.y0], [S1.x1, S1.y1], [S1.x0, S1.y1]].map(side)) <= tan * (T - g.z) + .01) v = { ...o, s1: 1e5, t1: 0, z: g.z, sl: 0 };
+            else for (const n of moves) {
+              if (n.k !== 'bevel' || n.geo === g || n.a[2] !== n.geo.z || n.h[0] * g.h[0] + n.h[1] * g.h[1] > -.9999) continue;
+              const W = side(CNC.kerf(n, 1).o), w = W - tan * (T - g.z) - n.tan * (T - n.geo.z) - m.w - n.w; if (W > 0 && w < 2.5 && (!v || W < v.s1)) { v = { ...o, s1: W, t1: -n.tan, z: Math.max(g.z + m.dz, n.geo.z + n.dz), sl: 0 }; web = w; }
+            }
+            if (v && web > .05) { m.wedge = v; job.web = !job.web || web < job.web.w ? { w: web, op: oi } : job.web; }
+            else if (v) moves.push({ op: oi, k: 'loose', face: 'top', v, a: pos.slice(), b: pos.slice(), u: ax, r: g.nb / 2, dur: .5, lead: true, note: 'la chute se détache' });
           }
           if (g.z < -.01) say('attention', oi, 'Descend ' + F(-g.z) + ' mm au-delà du panneau');
           if (op.blade) { const need = Math.sqrt(Math.max(0, op.blade ** 2 - (op.blade - (T - g.z) / Math.cos(q)) ** 2)), S0 = job.fin || S, o1 = p => Math.max(S0.x0 - p[0], p[0] - S0.x1, S0.y0 - p[1], p[1] - S0.y1); if (Math.min(o1(g.a), o1(g.b)) < need) say('attention', oi, 'La lame plonge dans le bois : il faut partir au moins ' + F(need) + ' mm hors de la pièce', [...g.a, T]); }
@@ -357,6 +368,7 @@ const top = face === 'top' ? T : 0, ax = [0, 0, face === 'top' ? -1 : 1];
         if (side >= 0 && side < cal) say('erreur', side, 'Perçage de chant avant le calibrage (étape ' + (cal + 1) + ') : le trou sera trop court après la coupe');
       }
     }
+    if (job.web) say('attention', job.web.op, 'Entre deux coupes inclinées, le coin de bois ne tient plus que par ' + F(job.web.w) + ' mm : il peut se détacher');
     const use = {}; let blind = false;
     ops.forEach((o, oi) => {
       if (o.off || !(o.last > o.first)) return; const K = o.cutting, cuts = moves.slice(o.first, o.last).filter(m => m.k === 'line' || m.k === 'slot' || m.k === 'cyl' || m.k === 'slit' || m.k === 'bevel'); if (!cuts.length) return;
@@ -418,6 +430,8 @@ const top = face === 'top' ? T : 0, ax = [0, 0, face === 'top' ? -1 : 1];
     return out;
   };
   /* Surfaces laissées par une lame inclinée : la paroi, puis le bout du trait. f = part exécutée. Points [x, y, z]. */
+  /* Volume d'un trait incliné, dans le plan de coupe : s depuis la paroi finie, entre t0·d et s1 + t1·d à la profondeur d, au-dessus de z + sl·(s − sf). */
+  CNC.kerf = function (m, f) { const d = m.T - m.a[2], l = Math.hypot(m.b[0] - m.a[0], m.b[1] - m.a[1]), c = 1 / Math.hypot(1, m.tan); return { o: [m.a[0] - m.h[0] * d * m.tan, m.a[1] - m.h[1] * d * m.tan], h: m.h, l: l * f, t0: m.tan, s1: m.nb / c, t1: m.tan, z: m.a[2], sl: m.tan, sf: d * m.tan }; };
   CNC.bevel = function (m, f) {
     const L = (p, q) => p.map((v, i) => v + (q[i] - v) * f), b = L(m.a, m.b), h = m.h, w0 = p => [p[0] - h[0] * (m.T - p[2]) * m.tan, p[1] - h[1] * (m.T - p[2]) * m.tan, m.T], w1 = p => [p[0] + h[0] * m.w, p[1] + h[1] * m.w, p[2] + m.dz];
     return [[w0(m.a), w0(b), b, m.a], [m.a, b, w1(b), w1(m.a)]];

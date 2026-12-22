@@ -45,7 +45,7 @@
     cur.build = CNC.build(cur.job, tools(), params()); pin(null); $('oLow').hidden = true; const S = cur.job.fin || cur.job.stock;
     $('file').replaceChildren(el('b', { text: cur.name }), ' · ' + [S.x1 - S.x0, S.y1 - S.y0, S.t].map(fmt).join(' × ') + ' mm · ' + cur.conn.nom + (cur.conn.etat === 'Expérimental' ? ' (expérimental)' : ''));
     const raw = cur.job.fin && (cur.job.fin.x1 !== cur.job.stock.x1 || cur.job.fin.y1 !== cur.job.stock.y1 || cur.job.stock.x0 || cur.job.stock.y0); $('oRaw').hidden = !raw;
-    $('oHid').hidden = !cur.build.moves.some(m => m.k === 'cyl' || m.k === 'slit'); if (V) { V.load(cur.job, cur.build, keep); $('oLow').hidden = !V.hasLow; } $('tl').value = 1000; if (V && keep) V.seek(cur.build.total); diff(); ops(); checks(); toolTab(); code(); strip(); shown = -2; card(sel); status();
+    $('oWed').hidden = !cur.build.moves.some(m => m.wedge); $('oHid').hidden = !cur.build.moves.some(m => m.k === 'cyl' || m.k === 'slit'); if (V) { V.load(cur.job, cur.build, keep); $('oLow').hidden = !V.hasLow; } $('tl').value = 1000; if (V && keep) V.seek(cur.build.total); diff(); ops(); checks(); toolTab(); code(); strip(); shown = -2; card(sel); status();
   }
 
   /* Détails d'un contrôle : quoi faire (toujours visible), puis pourquoi et chiffres de l'étape au clic. */
@@ -189,7 +189,7 @@
   /* ---------- Commandes ---------- */
   [['iso', '3D'], ['dessus', 'Dessus'], ['dessous', 'Dessous'], ['avant', 'Avant'], ['arriere', 'Arrière'], ['gauche', 'Gauche'], ['droite', 'Droite']].forEach(([k, l]) => $('views').append(el('button', { text: l, onclick: () => V && cur && V.view(k) })));
   const tog = (id, f) => $(id).addEventListener('click', e => { const on = e.currentTarget.getAttribute('aria-pressed') !== 'true'; e.currentTarget.setAttribute('aria-pressed', on); if (V) { f(on); V.draw(); } });
-  tog('oPath', on => V.paths = on); tog('oTint', on => V.tint = on ? 1 : 0); tog('oRaw', on => { V.rawView = on; }); tog('oLow', on => { V.low = on; if (on) { stop(); V.rest = true; V.view('dessous'); } }); tog('oDif', on => { V.showDiff = on; }); tog('oHid', on => { V.hidden = on; }); tog('oFol', on => { pin(null); V.setFollow(on); });
+  tog('oPath', on => V.paths = on); tog('oTint', on => V.tint = on ? 1 : 0); tog('oRaw', on => { V.rawView = on; }); tog('oLow', on => { V.low = on; if (on) { stop(); V.rest = true; V.view('dessous'); } }); tog('oDif', on => { V.showDiff = on; }); tog('oWed', on => { V.noWedge = !on; }); tog('oHid', on => { V.hidden = on; }); tog('oFol', on => { pin(null); V.setFollow(on); });
   if (V) V.onPick = i => { select(i, false); };
   $('conn').append(...[...CNC.connectors].sort((a, b) => (b.id === CNC.defaultFormat) - (a.id === CNC.defaultFormat)).map(c => el('option', { value: c.id, text: c.nom + (c.etat === 'Expérimental' ? ' – expérimental' : '') })), el('option', { value: '', text: 'Format automatique' })); $('conn').value = CNC.defaultFormat; $('conn').addEventListener('change', () => { if (cur && !demoTools) load(cur.name, cur.text, { opt: cur.opt }); });
   $('demo').append(...Object.entries(CNC.samples).map(([k]) => el('option', { value: k, text: 'Exemple ' + CNC.connectors.find(c => c.id === k).nom.split(' ')[0] }))); $('demo').addEventListener('change', e => { const k = e.target.value; if (k) demo(k); });

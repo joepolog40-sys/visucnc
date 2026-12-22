@@ -22,22 +22,25 @@
   float top(vec2 p){ float h=rd(uTop,p); return h>.99999?uT+1.:h*uT; }
   float bot(vec2 p){ float h=rd(uBot,p); return h>.99999?-1.:(1.-h)*uT; }
   bool out2(vec2 p,float m){ return p.x<uClip.x-m||p.y<uClip.y-m||p.x>uClip.z+m||p.y>uClip.w+m; }
+  uniform int uN; uniform vec4 uK[NP3];
+  bool cut(vec3 p){ for(int i=0;i<uN;i++){ vec4 a=uK[i*3],b=uK[i*3+1],c=uK[i*3+2]; vec2 v=p.xy-a.xy; float s=dot(v,a.zw),g=uT-p.z; if(s<b.x*g||s>b.y+b.z*g) continue; float l=dot(v,vec2(-a.w,a.z)); if(l<0.||l>b.w) continue; if(p.z>c.x+c.y*(s-c.z)) return true; } return false; }
   bool full(vec2 p,float z){ return !(out2(p,0.))&&z<top(p)&&z>bot(p); }
   void main(){
     vec3 p=vP,N=vN.xyz; float k=vN.w,e=.0004*uT+.002; vec2 px=uS.zw/vec2(textureSize(uTop,0)); float d=max(max(px.x,px.y)*1.8,.06);
     if(out2(p.xy,.02)&&k<2.5) discard;
-    if(k<.5){ if(!full(p.xy-N.xy*d*.6,clamp(p.z-N.z*e*2.,e,uT-e))) discard; }
-    else if(k<1.5){ if(p.z<=e&&N.z>0.||p.z>=uT-e&&N.z<0.) discard; float q=k>1.1?max(px.x,px.y)*2.5/max(N.z,.05):e*3.; if(k>1.1?(top(p.xy)<p.z-q||bot(p.xy)>p.z):N.z>0.?(top(p.xy)<p.z-e*3.||bot(p.xy)>p.z):(bot(p.xy)>p.z+e*3.||top(p.xy)<p.z)) discard; }
-    else if(k<2.5){ if(p.z<0.||p.z>uT||!full(p.xy-N.xy*d,p.z)) discard; }
+    if(k<.5){ if(!full(p.xy-N.xy*d*.6,clamp(p.z-N.z*e*2.,e,uT-e))||uN>0&&cut(p)) discard; }
+    else if(k>1.1&&k<1.5){ vec3 q=p-N*.03; if(q.z<0.||p.z>uT||!full(q.xy,q.z)||cut(q)) discard; }
+    else if(k<1.5){ if(p.z<=e&&N.z>0.||p.z>=uT-e&&N.z<0.) discard; if(N.z>0.?(top(p.xy)<p.z-e*3.||bot(p.xy)>p.z):(bot(p.xy)>p.z+e*3.||top(p.xy)<p.z)) discard; if(uN>0&&cut(p-N*.03)) discard; }
+    else if(k<2.5){ if(p.z<0.||p.z>uT||!full(p.xy-N.xy*d,p.z)||uN>0&&cut(p-N*.03)) discard; }
     if(uPick>.5){ float id=vId+1.; o=vec4(mod(id,256.),floor(id/256.),k>.5?1.:0.,255.)/255.; if(k<.5) o.xy=vec2(0.); return; }
     vec3 c; bool face=k<.5&&abs(N.z)>.5;
     if(k<.5){ float g=sin(p.y*.55+sin(p.x*.011+p.y*.03)*3.)*.5+sin(p.y*1.9+sin(p.x*.02)*2.)*.25; c=face?uWood*(1.+.028*g):uCore; }
     else { c=uCore; vec3 kc=texelFetch(uKind,ivec2(int(mod(vId,1024.)),int(vId/1024.)),0).rgb; c=mix(c,kc,uTint*(k>1.5&&k<2.5?.5:.72)); if(abs(vId-uSel)<.5) c=mix(c,uAcc,.8); }
     vec3 W=uR*N; float li=abs(N.z)>.5?mix(.62,.93,W.z*.5+.5):.6+.28*max(0.,dot(W.xy,normalize(vec2(-.5,-.8))));
     if(k>.5&&k<1.1&&N.z>0.){ float r=max((uT-p.z)*.45,.6); float q=clamp((top(p.xy+vec2(r,0))-p.z)/r,0.,1.)+clamp((top(p.xy-vec2(r,0))-p.z)/r,0.,1.)+clamp((top(p.xy+vec2(0,r))-p.z)/r,0.,1.)+clamp((top(p.xy-vec2(0,r))-p.z)/r,0.,1.); li*=1.-.09*q; }
-    if(k>1.5&&k<2.5) li*=.95-.2*clamp((uT-p.z)/uT,0.,1.);
+    if(k>1.1&&k<2.5) li*=.95-.2*clamp((uT-p.z)/uT,0.,1.);
     if(k>2.5){ li=1.; c=abs(vId-uSel)<.5?uAcc*.55:mix(vec3(.10,.075,.055),c*.45,uTint*.6); }
-    if(face){ float z=N.z>0.?uT-e*2.:e*2.; vec2 u=vec2(uPx,0.); if(!full(p.xy+u,z)||!full(p.xy-u,z)||!full(p.xy+u.yx,z)||!full(p.xy-u.yx,z)) li*=.55; }
+    if(face){ float z=N.z>0.?uT-e*2.:e*2.; vec2 u=vec2(uPx,0.); if(!full(p.xy+u,z)||!full(p.xy-u,z)||!full(p.xy+u.yx,z)||!full(p.xy-u.yx,z)||uN>0&&(cut(vec3(p.xy+u,p.z))||cut(vec3(p.xy-u,p.z))||cut(vec3(p.xy+u.yx,p.z))||cut(vec3(p.xy-u.yx,p.z)))) li*=.55; }
     o=vec4(c*li,1.); }`;
   const VS_L = `#version 300 es
   in vec3 a; in float k; uniform mat4 uVP; uniform float uB; uniform vec3 uE; flat out float vK;
@@ -63,7 +66,7 @@
       for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) o[c * 4 + r] = b[r][4 + c]; return new Float32Array(o);
     }
   };
-  const NOMAP = new Set(['cyl', 'slit', 'move', 'flip']);
+  const NOMAP = new Set(['cyl', 'slit', 'move', 'flip', 'bevel', 'loose']);
   const KINDS = ['percage', 'chant', 'fraisage', 'rainure', 'poche', 'autre'];
 
   CNC.Viewer = class {
@@ -85,7 +88,7 @@
       const u = {}; for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < n; i++) { const k = gl.getActiveUniform(p, i).name.replace('[0]', ''); u[k] = gl.getUniformLocation(p, k); } return { p, u };
     }
     init() {
-      const gl = this.gl; this.pH = this.prog(VS_H, FS_H); this.pM = this.prog(VS_M, FS_M); this.pL = this.prog(VS_L, FS_L); this.pT = this.prog(VS_T, FS_T);
+      const gl = this.gl; this.pH = this.prog(VS_H, FS_H); this.nCut = Math.max(16, Math.min(200, Math.floor((gl.getParameter(gl.MAX_FRAGMENT_UNIFORM_VECTORS) - 40) / 3))); this.pM = this.prog(VS_M, FS_M.replace('NP3', String(this.nCut * 3))); this.pL = this.prog(VS_L, FS_L); this.pT = this.prog(VS_T, FS_T);
       this.maps = null;
       const mk = (pr, defs) => { const v = gl.createVertexArray(), b = gl.createBuffer(); gl.bindVertexArray(v); gl.bindBuffer(gl.ARRAY_BUFFER, b); const st = defs.reduce((a, d) => a + d[1], 0) * 4; let o = 0; for (const [n, c] of defs) { const l = gl.getAttribLocation(pr.p, n); if (l >= 0) { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, c, gl.FLOAT, false, st, o); } o += c * 4; } gl.bindVertexArray(null); return { v, b, n: 0 }; };
       this.gH = mk(this.pH, [['a', 4]]); this.gP = mk(this.pH, [['a', 4]]); this.gL = mk(this.pL, [['a', 3], ['k', 1]]); this.gA = mk(this.pL, [['a', 3], ['k', 1]]); this.gZ = mk(this.pL, [['a', 3], ['k', 1]]); this.gD = mk(this.pL, [['a', 3], ['k', 1]]); const M = [['a', 4], ['n', 4]]; this.gB = mk(this.pM, M); this.gF = mk(this.pM, M); this.gQ = mk(this.pM, M); this.gT = mk(this.pT, [['a', 3], ['n', 3]]);
@@ -133,7 +136,6 @@
     tris(o, m, f, N) {                                    // f = fraction exécutée du mouvement
       if (m.k === 'drop') { if (f >= .5) for (const [a, b, c, d] of m.rects) for (const [x, y] of [[a, b], [c, b], [c, d], [a, b], [c, d], [a, d]]) o.push(x, y, -1, m.op); return; }
       if (m.skip) return;
-      if (m.k === 'bevel') { for (const [a, b, c, d] of CNC.bevel(m, f)) for (const p of [a, b, c, a, c, d]) o.push(p[0], p[1], p[2], m.op); return; }
       const id = m.op, z = m.a[2] + (m.b[2] - m.a[2]) * f;
       if (m.k === 'area' || m.k === 'slot') { const p = this.part(m, f); for (let i = 0; i < p.length; i++) { const q = p[(i + 1) % p.length]; o.push((p[0][0] + p[p.length >> 1][0]) / 2, (p[0][1] + p[p.length >> 1][1]) / 2, z, id, p[i][0], p[i][1], z, id, q[0], q[1], z, id); } return; }
       const a = m.a, b = [a[0] + (m.b[0] - a[0]) * f, a[1] + (m.b[1] - a[1]) * f, z], r = m.r, dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy);
@@ -144,9 +146,11 @@
     solid(o, m, f, N) {                                   // fonds et parois visibles d'un mouvement
       const id = m.op, S = this.job.stock, up = m.face !== 'bottom', nz = up ? 1 : -1, e = up ? S.t : 0, v = (x, y, z, a, b, c, k) => o.push(x, y, z, id, a, b, c, k);
       if (m.k === 'move' || m.k === 'drop' || m.k === 'flip' || m.skip) return;
-      if (m.k === 'bevel') {
-        const Q = CNC.bevel(m, f), h = m.h, l = Math.hypot(m.tan, 1), put = (P, a, b, c, k) => [0, 1, 2, 0, 2, 3].forEach(i => v(P[i][0], P[i][1], P[i][2], a, b, c, k)); put(Q[0], h[0] / l, h[1] / l, m.tan / l, 1.2); put(Q[1], 0, 0, 1, 1);
-        const p = Q[1][3], q = Q[1][2]; put([p, q, [q[0], q[1], S.t], [p[0], p[1], S.t]], -h[0], -h[1], 0, 2); return;
+      if (m.k === 'loose') { if (f >= .5) this.floor(o, m.v, id); return; }
+      if (m.k === 'bevel') {                              // trait incliné : deux parois, le fond et le front de coupe
+        const c = CNC.kerf(m, f), q = [-m.h[1], m.h[0]], n = Math.hypot(m.tan, 1), P = (s, l, z) => [c.o[0] + m.h[0] * s + q[0] * l, c.o[1] + m.h[1] * s + q[1] * l, z], put = (P, a, b, c) => [0, 1, 2, 0, 2, 3].forEach(i => v(P[i][0], P[i][1], P[i][2], a, b, c, 1.2));
+        const A = l => [P(0, l, S.t), P(c.sf, l, c.z), P(c.sf + m.w, l, c.z + m.dz), P(c.s1, l, S.t)], g = A(0), k = A(c.l), h = m.h;
+        put([g[0], k[0], k[1], g[1]], h[0] / n, h[1] / n, m.tan / n); put([g[1], k[1], k[2], g[2]], -h[0] * m.tan / n, -h[1] * m.tan / n, 1 / n); put([g[2], k[2], k[3], g[3]], -h[0] / n, -h[1] / n, -m.tan / n); if (f < 1) put(k, -q[0], -q[1], 0); else if (m.wedge) this.floor(o, m.wedge, id); return;
       }
       if (m.k === 'slit') {                               // rainure de disque : ouverture sur le chant, large comme la corde
         const u = m.u, d = f * Math.hypot(...m.b.map((k, i) => k - m.a[i])), c = Math.sqrt(Math.max(0, 2 * m.R * d - d * d)), n = [-u[1], u[0]], q = m.p.map((k, i) => k - u[i] * .12), P = (s, h) => [q[0] + n[0] * c * s, q[1] + n[1] * c * s, q[2] + m.h * h];
@@ -164,6 +168,14 @@
       const a = m.a, bx = a[0] + (m.b[0] - a[0]) * f, by = a[1] + (m.b[1] - a[1]) * f, r = m.r, dx = bx - a[0], dy = by - a[1], l = Math.hypot(dx, dy);
       for (let i = 0; i < N; i++) { const p = i * 2 * Math.PI / N, q = (i + 1) * 2 * Math.PI / N, h = (p + q) / 2; wall(bx + r * Math.cos(p), by + r * Math.sin(p), z, bx + r * Math.cos(q), by + r * Math.sin(q), z, -Math.cos(h), -Math.sin(h)); }
       if (l > 1e-6) { const nx = -dy / l, ny = dx / l; for (const g of [1, -1]) wall(a[0] + g * nx * r, a[1] + g * ny * r, a[2], bx + g * nx * r, by + g * ny * r, z, -g * nx, -g * ny); }
+    }
+    floor(o, c, id) {                                     // fond laissé quand le coin de bois est parti
+      const d = this.job.stock.t - c.z, a = c.t0 * d, b = c.s1 + c.t1 * d; if (b <= a || b > 1e4) return; const q = [-c.h[1], c.h[0]], P = (s, l) => [c.o[0] + c.h[0] * s + q[0] * l, c.o[1] + c.h[1] * s + q[1] * l, c.z], Q = [P(a, 0), P(b, 0), P(b, c.l), P(a, c.l)]; for (const i of [0, 1, 2, 0, 2, 3]) o.push(...Q[i], id, 0, 0, 1, 1.2);
+    }
+    cuts() {                                              // traits inclinés déjà faits, et bois parti avec eux
+      const M = this.build.moves, L = new Map(), add = (m, f) => { if (m.k === 'bevel') { L.set(m.geo, CNC.kerf(m, f)); if (m.wedge && f === 1 && this.noWedge) L.set(m, m.wedge); } else if (m.k === 'loose' && f >= .5) L.set(m, m.v); };
+      for (let i = 0; i < this.done && i < M.length; i++) add(M[i], 1); const t = this.tip, prev = t && t.m.k === 'bevel' && L.get(t.m.geo); if (t) { add(t.m, t.f); if (prev) L.set(t, prev); }
+      const o = []; for (const c of L.values()) if (c && o.length < this.nCut * 12) o.push(...c.o, ...c.h, c.t0, c.s1, c.t1, c.l, c.z, c.sl, c.sf, 0); return new Float32Array(o);
     }
     shell() {                                             // les six faces du panneau
       const B = this.box(), T = this.job.stock.t, o = [], q = (n, ...c) => [0, 1, 2, 0, 2, 3].forEach(i => o.push(...c[i], -1, ...n, 0)), { x0, y0, x1, y1 } = B;
@@ -234,6 +246,7 @@
       gl.useProgram(this.pM.p); [this.maps.t[0], this.maps.t[1], this.tKind].forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); }); gl.activeTexture(gl.TEXTURE0);
       gl.uniform1i(U.uTop, 0); gl.uniform1i(U.uBot, 1); gl.uniform1i(U.uKind, 2); gl.uniformMatrix4fv(U.uVP, false, m.VP); gl.uniformMatrix3fv(U.uR, false, m.R3); gl.uniform4f(U.uS, S.x0, S.y0, S.x1 - S.x0, S.y1 - S.y0); gl.uniform1f(U.uT, S.t); gl.uniform4f(U.uClip, B.x0, B.y0, B.x1, B.y1);
       gl.uniform1f(U.uPick, pick ? 1 : 0); gl.uniform1f(U.uSel, this.sel); gl.uniform1f(U.uTint, this.tint); gl.uniform1f(U.uPx, this.cam.dist * .619 / h * 1.1); gl.uniform3fv(U.uWood, C.wood); gl.uniform3fv(U.uCore, C.core); gl.uniform3fv(U.uAcc, C.acc);
+      { const K = this.cuts(); gl.uniform1i(U.uN, K.length / 12); if (K.length) gl.uniform4fv(U.uK, K); }
       this.shell(); for (const [g, n] of [[this.gB, this.gB.n], [this.gF, this.wr[this.done]], [this.gQ, this.gQ.n]]) if (n) { gl.bindVertexArray(g.v); gl.drawArrays(gl.TRIANGLES, 0, n); }
       if (pick) return;
       gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.useProgram(this.pL.p); gl.uniformMatrix4fv(this.pL.u.uVP, false, m.VP); gl.uniform3fv(this.pL.u.uE, m.e);
@@ -241,7 +254,7 @@
       if (this.low && this.gZ.n) { gl.uniform1f(this.pL.u.uB, 0); gl.uniform1f(this.pL.u.uSel, -1); gl.uniform1f(this.pL.u.uAl, .6); gl.uniform3fv(this.pL.u.uC, [.85, .1, .08]); gl.depthFunc(gl.LESS); gl.bindVertexArray(this.gZ.v); gl.drawArrays(gl.TRIANGLES, 0, this.gZ.n); gl.depthFunc(gl.LEQUAL); }
       gl.disable(gl.DEPTH_TEST); gl.uniform1f(this.pL.u.uB, 0); gl.uniform1f(this.pL.u.uSel, -1); gl.uniform1f(this.pL.u.uAl, 1); gl.uniformMatrix4fv(this.pL.u.uVP, false, m.V0); gl.uniform3fv(this.pL.u.uE, m.e0); gl.bindVertexArray(this.gA.v); [[.85, .12, .1], [.05, .55, .2], [.05, .3, .9]].forEach((c, i) => { gl.uniform3fv(this.pL.u.uC, c); gl.drawArrays(gl.LINES, i * 2, 2); });
       if (this.hidden) this.drawHidden(gl, m.VP); if (this.showDiff && this.diff && this.diff.length) this.drawDiff(gl, m.VP);
-      if (this.tip && this.tip.m.k !== 'drop' && this.tip.m.k !== 'flip') this.drawTool(gl, m.VP);
+      if (this.tip && this.tip.m.k !== 'drop' && this.tip.m.k !== 'loose' && this.tip.m.k !== 'flip') this.drawTool(gl, m.VP);
       gl.bindVertexArray(null); this.onChange(this);
     }
     cylinder(gl, U) {

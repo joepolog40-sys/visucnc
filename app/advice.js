@@ -28,6 +28,7 @@
     [/^Retourner la pièce/, 'La suite s\'usine sur l\'autre face. Retournée dans l\'autre sens, la pièce serait perdue.', 'Repérer le bord avant : il doit rester devant, contre la même butée.'],
     [/Rainure arrêtée/, 'Une lame ronde doit dépasser le bout de la rainure pour atteindre toute la profondeur.', 'Si la fin de la rainure est visible, la finir à la fraise.'],
     [/^Sciage incliné : l'angle/, 'Selon la machine, la lame peut pencher de l\'autre côté ou se coucher : la tête toucherait la pièce.', 'Regarder la lame en 3D dans woodWOP, puis faire un essai sur une chute avant la vraie pièce.'],
+    [/^Entre deux coupes inclinées/, 'Le bois entre les deux traits reste en place mais ne tient presque plus. S\'il casse, il peut être projeté par la lame.', 'Garder une bande plus épaisse au fond (coupe moins profonde ou lame plus fine), ou retirer les coins machine arrêtée.'],
     [/^La lame plonge/, 'Une lame ronde qui descend dans le bois peut se coincer et rejeter la pièce.', 'Éloigner le départ et l\'arrivée de la pièce.'],
     [/^Vitesse de coupe|^Avance de/, 'Trop vite, l\'outil chauffe, brûle le bois ou casse.', 'Comparer avec les limites gravées sur l\'outil ou données par le fabricant.'],
     [/déplacement rapide G0 dans/, 'La machine se déplacerait à pleine vitesse dans le bois.', 'Ne pas lancer. Corriger la hauteur de dégagement.'],

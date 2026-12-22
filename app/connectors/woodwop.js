@@ -242,7 +242,7 @@
           const W = p => [p[0] + h[0] * sh, p[1] + h[1] * sh];
           op.geo.push({ k: 'bevel', a: W(a), b: W(e), h, tilt, nb, z, score: ev(o.TV, 0), dia: nb }); op.tilt = tilt;
           op.info = 'lame inclinée de ' + Math.round(tilt * 100) / 100 + '°, prof. ' + Math.round((T - z) * 100) / 100;
-          if (!job.saw) { job.saw = true; note('Sciage incliné : l\'angle et le côté de la tête dépendent de la machine. Ils sont supposés ici, à contrôler dans woodWOP. La chute au-dessus du trait est montrée déjà partie', oi); }
+          if (!job.saw) { job.saw = true; note('Sciage incliné : l\'angle et le côté de la tête dépendent de la machine. Ils sont supposés ici, à contrôler dans woodWOP', oi); }
         } else if (b.id === 112) {
           op.kind = 'poche';
           const M = frame(o.KO); if (!F.flat(M)) throw new Error('poche dans un plan incliné');
