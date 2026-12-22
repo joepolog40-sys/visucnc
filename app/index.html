@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>VisuCNC</title>
+<meta name="claude:search" content="Visualiseur 3D de programmes CNC pour la menuiserie. On ouvre un fichier sorti du post-processeur (woodWOP MPR, Biesse CIX, SCM XCS ou G-code) et on voit la pièce usinée en 3D, étape par étape, avec les contrôles et le code source. Simulateur, lecteur MPR, visionneuse G-code. Panneau clair gris acier, pièce couleur bois.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#1b1f23);--pan:light-dark(#fff,#24292e);--ink:light-dark(#14181b,#eef1f3);--mut:light-dark(#525d66,#a7b1b9);--line:light-dark(#c3cbd1,#3b434a);--acc:light-dark(#0b5cff,#6fa3ff);--on:light-dark(#fff,#0c1220);--err:light-dark(#c81e14,#ff8078);--warn:light-dark(#8a5200,#f2b553);--soft:light-dark(#eef1f3,#2e353b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;display:grid;grid-template-rows:auto minmax(0,1fr);overflow:hidden}
+button,select,input{font:inherit;color:inherit}button,select,input[type=number],input[type=text]{min-height:36px;border:1px solid var(--line);border-radius:6px;background:var(--pan);padding:5px 12px}
+button{cursor:pointer;white-space:nowrap}button:hover{border-color:var(--mut)}button.main{background:var(--acc);border-color:var(--acc);color:var(--on);font-weight:600}
+button[aria-pressed=true],button[aria-selected=true]{background:var(--ink);color:var(--pan);border-color:var(--ink)}
+:focus-visible{outline:3px solid var(--acc);outline-offset:1px}[hidden]{display:none!important}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@media(pointer:coarse){button,select,input[type=number]{min-height:44px;font-size:16px}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:10px 16px;background:var(--pan);border-bottom:1px solid var(--line)}
+h1{font-size:19px;line-height:1.1;margin:0;font-weight:700}#file{flex:1 1 200px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#file b{color:var(--ink);font-weight:600}
+header select{width:186px}#upd{flex:1 0 100%;display:flex;gap:12px;align-items:center;background:var(--soft);border-radius:6px;padding:6px 12px}
+</style>
+<header>
+  <h1>VisuCNC</h1>
+  <div id="file" aria-live="polite"></div>
+  <button id="watch" aria-pressed="false" hidden title="Recharge la 3D à chaque nouvel export du même fichier">Suivre le fichier</button>
+  <label class="sr" for="conn">Format</label><select id="conn"></select>
+  <label class="sr" for="demo">Exemples</label><select id="demo"><option value="">Exemples…</option></select>
+  <button id="open" class="main">Ouvrir un fichier</button><input id="pick" type="file" hidden>
+  <div id="upd" hidden><span id="updt"></span><button id="updb" hidden>Redémarrer et mettre à jour</button></div>
+</header>
+<style>
+main{display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr) minmax(320px,380px);min-height:0}
+#view{position:relative;overflow:hidden;display:grid;grid-template-rows:minmax(0,1fr) auto}
+canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab;outline-offset:-3px}canvas:active{cursor:grabbing}
+.float{position:absolute;display:flex;flex-wrap:wrap;gap:6px;pointer-events:none}.float>*{pointer-events:auto}#views{left:12px;top:12px;right:12px}#opts{left:12px;right:12px;bottom:74px}
+.float button{min-height:32px;padding:3px 10px;font-size:14px}
+.ax{position:absolute;font-weight:700;font-size:13px;pointer-events:none;transform:translate(-50%,-50%)}
+#play{display:grid;grid-template-columns:auto minmax(60px,1fr) auto;gap:8px 12px;align-items:center;padding:10px 12px;background:var(--pan);border-top:1px solid var(--line)}#tl{width:100%;accent-color:var(--acc);min-height:28px}
+#drop{position:absolute;inset:12px;border:3px dashed var(--acc);border-radius:12px;display:grid;place-items:center;font-size:22px;font-weight:600;background:color-mix(in srgb,var(--bg) 85%,transparent);z-index:3;pointer-events:none}
+#fail{position:absolute;inset:64px 16px auto;margin:auto;max-width:520px;background:var(--pan);border:2px solid var(--err);border-radius:8px;padding:14px 18px;z-index:2}#fail p{margin:4px 0 0;overflow-wrap:anywhere}
+</style>
+<main>
+  <section id="view" aria-label="Vue 3D">
+    <div style="position:relative;min-height:0"><canvas id="cv" tabindex="0" aria-label="Pièce usinée en 3D. Flèches pour tourner, plus et moins pour zoomer."></canvas>
+      <span class="ax" data-i="0" style="color:#d3221a">X</span><span class="ax" data-i="1" style="color:light-dark(#0b7a33,#4fd07d)">Y</span><span class="ax" data-i="2" style="color:var(--acc)">Z</span></div>
+    <div class="float" id="views"></div>
+    <div class="float" id="opts"><button id="oPath" aria-pressed="true">Trajets</button><button id="oTint" aria-pressed="true">Couleurs par usinage</button><button id="oRaw" aria-pressed="true" hidden>Panneau brut</button></div>
+    <div id="play"><button id="go" class="main" aria-label="Lire la simulation">Lire</button><div><label class="sr" for="tl">Avancement</label><input id="tl" type="range" min="0" max="1000" value="1000" step="1"></div><div><label class="sr" for="spd">Vitesse</label><select id="spd"><option value=".5">0,5×</option><option value="1" selected>1×</option><option value="3">3×</option><option value="10">10×</option></select></div></div>
+    <div id="fail" role="alert" hidden><b>Lecture impossible</b><p></p></div>
+    <div id="drop" hidden>Déposer le fichier CNC ici</div>
+  </section>
+  <style>
+  aside{min-height:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:var(--pan);border-left:1px solid var(--line)}
+  #tabs{display:flex;gap:4px;padding:10px 12px;border-bottom:1px solid var(--line);overflow-x:auto}#tabs button{border-color:transparent;padding:5px 10px}#tabs .n{font-weight:700;color:var(--err)}#tabs [aria-selected=true] .n{color:inherit}
+  .tab{overflow:auto;padding:8px 12px 20px}.tab p{margin:10px 0;color:var(--mut)}.tab h2{font-size:16px;margin:18px 0 6px}
+  .row{display:grid;grid-template-columns:14px minmax(0,1fr);gap:0 10px;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:9px 6px;white-space:normal;background:none}.row:hover{background:var(--soft)}.row.sel{background:var(--soft);box-shadow:inset 0 0 0 2px var(--acc);border-radius:4px}
+  .row i{width:12px;height:12px;border-radius:3px;margin-top:5px;background:var(--k,var(--mut))}.row b{font-weight:600}.row small{display:block;font-size:13px;color:var(--mut);overflow-wrap:anywhere}.row.off{opacity:.55}.row .bad{color:var(--err);font-weight:600}
+  .chk b.erreur{color:var(--err)}.chk b.attention{color:var(--warn)}.chk b.info{color:var(--mut)}
+  .f{display:grid;grid-template-columns:minmax(0,1fr) 110px;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}.f input{width:100%}.f.miss input{border:2px solid var(--err)}.f small{color:var(--mut);font-size:13px;display:block}.act{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+  #code{font:13px/1.5 Consolas,"Cascadia Mono",ui-monospace,monospace;padding:0}#code div{display:flex;gap:10px;padding:0 10px;white-space:pre;width:max-content;min-width:100%;cursor:pointer}#code div::before{content:attr(data-n);width:4ch;flex:none;text-align:right;color:var(--mut)}#code .hl{background:color-mix(in srgb,var(--acc) 22%,transparent)}
+  .note{margin:0;padding:9px 14px;font-size:13px;color:var(--mut);border-top:1px solid var(--line)}
+  @media(max-width:860px){main{grid-template:minmax(280px,57%) minmax(0,1fr)/minmax(0,1fr)}aside{border-left:0;border-top:1px solid var(--line)}}
+  @media(max-width:520px){header{padding:8px 12px}#file{order:5;flex-basis:100%}#opts{bottom:80px}}
+  </style>
+  <aside>
+    <div id="tabs" role="tablist"><button role="tab" id="t-ops" aria-controls="ops" aria-selected="true">Usinages</button><button role="tab" id="t-chk" aria-controls="chk" aria-selected="false">Contrôles <span class="n"></span></button><button role="tab" id="t-tool" aria-controls="tool" aria-selected="false">Outils <span class="n"></span></button><button role="tab" id="t-code" aria-controls="code" aria-selected="false">Code</button></div>
+    <div class="tab" id="ops" role="tabpanel" aria-labelledby="t-ops"></div>
+    <div class="tab" id="chk" role="tabpanel" aria-labelledby="t-chk" hidden></div>
+    <div class="tab" id="tool" role="tabpanel" aria-labelledby="t-tool" hidden></div>
+    <div class="tab" id="code" role="tabpanel" aria-labelledby="t-code" hidden></div>
+    <p class="note">Contrôle visuel du fichier. Ne vérifie ni ventouses, ni butées, ni collisions de la machine.</p>
+  </aside>
+</main>
+<script src="core.js"></script>
+<script src="connectors/woodwop.js"></script>
+<script src="connectors/biesse.js"></script>
+<script src="connectors/scm.js"></script>
+<script src="connectors/gcode.js"></script>
+<script src="samples.js"></script>
+<script src="viewer.js"></script>
+<script src="ui.js"></script>
+</body>
+</html>
