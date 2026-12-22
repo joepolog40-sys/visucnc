@@ -1,0 +1,124 @@
+/* VisuCNC — interface. Fonctionne dans un navigateur et dans l'application Windows (window.desktop). */
+(function () {
+  'use strict';
+  const $ = i => document.getElementById(i), el = (t, a, ...c) => { const e = document.createElement(t); for (const k in a || {}) k === 'text' ? e.textContent = a[k] : k.startsWith('on') ? e.addEventListener(k.slice(2), a[k]) : e.setAttribute(k, a[k]); e.append(...c.filter(x => x !== null && x !== undefined)); return e; };
+  const KEY = 'visucnc.v1', fmt = v => (Math.round(v * 100) / 100).toString().replace('.', ','), num = s => parseFloat(String(s).replace(',', '.'));
+  let mem = { prof: 'Ma CNC', profiles: { 'Ma CNC': {} } }; try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.profiles && s.profiles[s.prof]) mem = s; } catch (e) { }
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(mem)); } catch (e) { } };
+  let cur = null, V = null, sel = -1, playing = 0, demoTools = null;      // cur = { name, text, conn, job, build, opt }
+  const tools = () => demoTools || mem.profiles[mem.prof];
+  const kindCss = k => { const i = ['percage', 'chant', 'fraisage', 'rainure', 'poche'].indexOf(k), c = V && i >= 0 ? V.colors.kinds[i] : [.5, .5, .5]; return 'rgb(' + c.map(v => Math.round(v * 255)).join(',') + ')'; };
+
+  try { V = new CNC.Viewer($('cv'), labels); } catch (e) { fail('L\'affichage 3D demande WebGL 2. Mettre à jour le pilote graphique ou activer l\'accélération matérielle. (' + e.message + ')'); }
+  function theme() {
+    if (!V) return; const dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme:dark)').matches;
+    V.colors.line = dark ? [.05, .06, .08] : [.1, .1, .12]; V.colors.acc = dark ? [.35, .58, 1] : [.04, .36, 1]; V.draw();
+  }
+  matchMedia('(prefers-color-scheme:dark)').addEventListener('change', theme); const mo = new MutationObserver(theme); mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] }); theme();
+  function labels(v) { document.querySelectorAll('.ax').forEach(a => { const i = +a.dataset.i, p = [0, 0, 0]; p[i] = v.axLen * (i === 2 ? .8 : 1) * 1.12; const q = v.project(p); a.style.left = q[0] + 'px'; a.style.top = q[1] + 'px'; }); }
+  function fail(m) { $('fail').hidden = !m; $('fail').querySelector('p').textContent = m || ''; }
+
+  /* ---------- Chargement ---------- */
+  function decode(buf) { const b = new Uint8Array(buf); if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b); try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch (e) { return new TextDecoder('windows-1252').decode(b); } }
+  function loadBytes(name, buf, keep) {
+    const head = new Uint8Array(buf.slice ? buf.slice(0, 4000) : buf); let zero = 0; head.forEach(x => { if (x === 0) zero++; });
+    if (/\.mprxe?$/i.test(name) || zero > 20 && head[0] !== 0xff) { stop(); fail(/\.mprxe?$/i.test(name) ? 'Les fichiers MPRX et MPRXE sont dans un format fermé. Dans woodWOP, enregistrer le programme au format .mpr, puis l\'ouvrir ici.' : 'Ce fichier est binaire. VisuCNC lit les programmes CNC au format texte.'); return; }
+    load(name, decode(buf), { keep });
+  }
+  function load(name, text, o) {
+    o = o || {}; stop(); if (!o.keep) { demoTools = o.tools ? { ...o.tools } : null; if (!o.demo) $('demo').value = ''; }
+    const id = $('conn').value, conn = id && !o.demo ? CNC.connectors.find(c => c.id === id) : CNC.detect(text, name);
+    if (!conn) { fail('Format non reconnu pour « ' + name + ' ». Choisir le format dans la liste en haut. S\'il n\'y figure pas, un connecteur doit être ajouté.'); return; }
+    try {
+      const opt = o.opt || (o.keep && cur ? cur.opt : {}), job = conn.parse(text, opt); cur = { name, text, conn, job, opt }; fail('');
+      if (job.toolHints) for (const k in job.toolHints) if (!(tools()[k] > 0)) tools()[k] = job.toolHints[k];
+      sel = -1; if (V) V.sel = -1; rebuild(o.keep); if (o.demo) $('conn').value = '';
+    } catch (e) { fail('« ' + name + ' » (' + conn.nom + ') : ' + e.message); }
+  }
+  function rebuild(keep) {
+    cur.build = CNC.build(cur.job, tools()); const S = cur.job.fin || cur.job.stock;
+    $('file').replaceChildren(el('b', { text: cur.name }), ' · ' + [S.x1 - S.x0, S.y1 - S.y0, S.t].map(fmt).join(' × ') + ' mm · ' + cur.conn.nom + (cur.conn.etat === 'Expérimental' ? ' (expérimental)' : ''));
+    const raw = cur.job.fin && (cur.job.fin.x1 !== cur.job.stock.x1 || cur.job.fin.y1 !== cur.job.stock.y1 || cur.job.stock.x0 || cur.job.stock.y0); $('oRaw').hidden = !raw;
+    if (V) V.load(cur.job, cur.build, keep); $('tl').value = 1000; if (V && keep) V.seek(cur.build.total); ops(); checks(); toolTab(); code();
+  }
+
+  /* ---------- Onglets ---------- */
+  function row(op, i) {
+    const b = el('button', { class: 'row' + (op.off ? ' off' : '') + (i === sel ? ' sel' : ''), 'data-op': i, onclick: () => select(i, true) }), sw = el('i'); sw.style.setProperty('--k', kindCss(op.kind)); const n = op.geo.length;
+    const d = [op.sub, op.info, n > 1 ? n + ' trous' : '', op.tool ? 'outil ' + op.tool : op.geo[0] && op.geo[0].dia ? 'Ø' + fmt(op.geo[0].dia) : '', 'ligne ' + op.line].filter(Boolean).join(' · ');
+    b.append(sw, el('span', {}, el('b', { text: (i + 1) + '. ' + op.name }), el('small', { text: d }), op.unsupported ? el('small', { class: 'bad', text: 'Non simulé' }) : op.off ? el('small', { text: 'Désactivé dans le programme' }) : null)); return b;
+  }
+  function ops() { const J = cur.job, max = 1500; $('ops').replaceChildren(...(J.title ? [el('p', { text: J.title })] : []), ...J.ops.slice(0, max).map(row), ...(J.ops.length > max ? [el('p', { text: 'Liste limitée aux ' + max + ' premiers usinages. Les ' + J.ops.length + ' sont simulés en 3D.' })] : []), ...(J.ops.length ? [] : [el('p', { text: 'Aucun usinage dans ce fichier.' })])); }
+  function checks() {
+    const C = cur.build.checks, bad = C.filter(c => c.lvl !== 'info').length, lab = { erreur: 'Erreur', attention: 'Attention', info: 'Info' }; $('t-chk').querySelector('.n').textContent = bad || '';
+    $('chk').replaceChildren(...(C.length ? C.map(c => { const o = cur.job.ops[c.op], b = el('button', { class: 'row chk', onclick: () => { if (o) select(c.op, false); } }); b.append(el('i'), el('span', {}, el('b', { class: c.lvl, text: lab[c.lvl] + (o ? ' · ' + (c.op + 1) + '. ' + o.name : '') }), el('small', { text: c.msg }))); b.firstChild.style.setProperty('--k', c.lvl === 'erreur' ? 'var(--err)' : c.lvl === 'attention' ? 'var(--warn)' : 'var(--mut)'); return b; }) : [el('p', { text: 'Rien à signaler sur la géométrie de ce fichier. Cela ne garantit pas qu\'il est sûr sur la machine.' })]));
+  }
+  function toolTab() {
+    const T = tools(), used = new Set(cur.job.ops.filter(o => o.tool && o.geo.some(g => !(g.dia > 0) && g.k !== 'area')).map(o => String(o.tool))), all = [...new Set([...used, ...Object.keys(T)])].sort((a, b) => a.localeCompare(b, 'fr', { numeric: true })), miss = [...used].filter(t => !(T[t] > 0)).length; $('t-tool').querySelector('.n').textContent = miss || '';
+    const out = [];
+    if (cur.conn.id === 'gcode') {
+      const S = cur.job.stock, f = (k, l, v) => el('div', { class: 'f' + (cur.job.needStock ? ' miss' : '') }, el('label', { for: 'st-' + k, text: l }), el('input', { id: 'st-' + k, type: 'number', step: 'any', min: '0', value: Math.round(v * 100) / 100 })), z = el('select', { id: 'st-z' }, el('option', { value: 'dessus', text: 'Dessus' }), el('option', { value: 'dessous', text: 'Dessous' })); z.value = cur.job.zero;
+      out.push(el('h2', { text: 'Panneau' }), f('l', 'Longueur X (mm)', S.x1 - S.x0), f('b', 'Largeur Y (mm)', S.y1 - S.y0), f('t', 'Épaisseur Z (mm)', S.t), el('div', { class: 'f' }, el('label', { for: 'st-z', text: 'Zéro Z de la pièce' }), z), el('div', { class: 'act' }, el('button', { text: 'Appliquer', onclick: () => load(cur.name, cur.text, { keep: true, opt: { stock: { l: num($('st-l').value), b: num($('st-b').value), t: num($('st-t').value) }, zero: $('st-z').value } }) })));
+    }
+    out.push(el('h2', { text: 'Diamètres des outils' }));
+    if (demoTools) out.push(el('p', { text: 'Outils fictifs de l\'exemple. Avec un vrai fichier, la table de la machine choisie est utilisée.' }));
+    else {
+      const s = el('select', { id: 'prof', onchange: e => { mem.prof = e.target.value; save(); rebuild(true); } }, ...Object.keys(mem.profiles).map(p => el('option', { text: p }))); s.value = mem.prof;
+      out.push(el('p', { text: 'Le programme ne contient souvent que le numéro d\'outil. Recopier ici les diamètres de la machine : ils sont mémorisés sur cet ordinateur.' }), el('div', { class: 'f', style: 'grid-template-columns:minmax(0,1fr) 180px' }, el('label', { for: 'prof', text: 'Machine' }), s),
+        el('div', { class: 'f', style: 'grid-template-columns:minmax(0,1fr) auto' }, el('input', { id: 'pname', type: 'text', placeholder: 'Nom d\'une autre machine', 'aria-label': 'Nom d\'une autre machine' }), el('button', { text: 'Ajouter', onclick: () => { const n = $('pname').value.trim(); if (!n || Object.hasOwn(mem.profiles, n) || n === '__proto__') return; mem.profiles[n] = {}; mem.prof = n; save(); rebuild(true); } })));
+    }
+    all.forEach(t => out.push(el('div', { class: 'f' + (used.has(t) && !(T[t] > 0) ? ' miss' : '') }, el('label', { for: 'd-' + t }, 'Outil ' + t, el('small', { text: used.has(t) ? (T[t] > 0 ? 'Utilisé dans ce fichier' : 'Diamètre à saisir (mm)') : 'Non utilisé ici' })), el('input', { id: 'd-' + t, type: 'number', step: 'any', min: '0', value: T[t] > 0 ? T[t] : '', onchange: e => { const v = num(e.target.value); if (v > 0) T[t] = v; else delete T[t]; if (!demoTools) save(); rebuild(true); } }))));
+    if (!all.length) out.push(el('p', { text: 'Ce fichier donne lui-même les diamètres : rien à saisir.' }));
+    if (!demoTools) { const c = el('button', { text: 'Copier la table', onclick: async () => { try { await navigator.clipboard.writeText(JSON.stringify({ machine: mem.prof, outils: T }, null, 1)); c.textContent = 'Table copiée'; } catch (e) { c.textContent = 'Copie refusée'; } setTimeout(() => c.textContent = 'Copier la table', 1600); } }); out.push(el('div', { class: 'act' }, c)); }
+    $('tool').replaceChildren(...out);
+  }
+  let codeFrom = 1; const LIM = 1200;
+  function code() {
+    const L = cur.text.split(/\r\n|\r|\n/), at = sel >= 0 ? cur.job.ops[sel].line : 1; codeFrom = Math.max(1, Math.min(at - 200, L.length - LIM + 1)); const o = cur.job.ops[sel], hit = n => o && (n >= o.line && n <= o.end || o.extra && n >= o.extra[0] && n <= o.extra[1]);
+    $('code').replaceChildren(...L.slice(codeFrom - 1, codeFrom - 1 + LIM).map((s, i) => { const n = codeFrom + i; return el('div', { 'data-n': n, class: hit(n) ? 'hl' : '', text: s }); }), ...(L.length > LIM ? [el('p', { text: 'Lignes ' + codeFrom + ' à ' + Math.min(L.length, codeFrom + LIM - 1) + ' sur ' + L.length + '. Choisir un usinage pour afficher sa partie du code.', style: 'padding:0 12px' })] : []));
+    if (o && !$('code').hidden) { const h = $('code').querySelector('[data-n="' + o.line + '"]'); if (h) h.scrollIntoView({ block: 'center' }); }
+  }
+  $('code').addEventListener('click', e => { const d = e.target.closest('[data-n]'); if (!d) return; const n = +d.dataset.n, i = cur.job.ops.findIndex(o => n >= o.line && n <= o.end || o.extra && n >= o.extra[0] && n <= o.extra[1]); if (i >= 0) select(i, false); });
+  function select(i, toggle) {
+    sel = toggle && sel === i ? -1 : i; if (V) { V.sel = sel; V.draw(); }
+    document.querySelectorAll('#ops .row').forEach(r => r.classList.toggle('sel', +r.dataset.op === sel)); const r = document.querySelector('#ops .row.sel'); if (r && !$('ops').hidden) r.scrollIntoView({ block: 'nearest' }); code();
+  }
+  const TABS = [...document.querySelectorAll('#tabs button')];
+  const tab = b => { TABS.forEach(t => { const on = t === b; t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1; $(t.getAttribute('aria-controls')).hidden = !on; }); if (cur && b.id === 't-code') code(); };
+  TABS.forEach((b, i) => { b.addEventListener('click', () => tab(b)); b.addEventListener('keydown', e => { const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0; if (d) { const n = TABS[(i + d + TABS.length) % TABS.length]; tab(n); n.focus(); } }); });
+
+  /* ---------- Lecture ---------- */
+  function stop() { playing = 0; $('go').textContent = 'Lire'; }
+  function step(t) { if (!playing) return; const dt = Math.min(.1, (t - playing) / 1000); playing = t; V.seek(V.time + dt * $('spd').value); $('tl').value = 1000 * V.time / cur.build.total; follow(); if (V.time >= cur.build.total) return stop(); requestAnimationFrame(step); }
+  function follow() { const i = V.index(V.time), m = cur.build.moves[i]; if (m && m.op !== sel && playing) { sel = m.op; document.querySelectorAll('#ops .row').forEach(r => r.classList.toggle('sel', +r.dataset.op === sel)); const r = document.querySelector('#ops .row.sel'); if (r && !$('ops').hidden) r.scrollIntoView({ block: 'nearest' }); if (!$('code').hidden) code(); } }
+  $('go').addEventListener('click', () => { if (!V || !cur || !cur.build.moves.length) return; if (playing) return stop(); if (V.time >= cur.build.total) V.seek(0); V.sel = -1; $('go').textContent = 'Pause'; playing = performance.now(); requestAnimationFrame(step); });
+  $('tl').addEventListener('input', e => { if (!V || !cur) return; stop(); V.seek(cur.build.total * e.target.value / 1000); });
+
+  /* ---------- Commandes ---------- */
+  [['iso', '3D'], ['dessus', 'Dessus'], ['dessous', 'Dessous'], ['avant', 'Avant'], ['droite', 'Droite']].forEach(([k, l]) => $('views').append(el('button', { text: l, onclick: () => V && cur && V.view(k) })));
+  const tog = (id, f) => $(id).addEventListener('click', e => { const on = e.currentTarget.getAttribute('aria-pressed') !== 'true'; e.currentTarget.setAttribute('aria-pressed', on); if (V) { f(on); V.draw(); } });
+  tog('oPath', on => V.paths = on); tog('oTint', on => V.tint = on ? 1 : 0); tog('oRaw', on => { V.rawView = on; });
+  if (V) V.onPick = i => { select(i, false); };
+  $('conn').append(el('option', { value: '', text: 'Format automatique' }), ...CNC.connectors.map(c => el('option', { value: c.id, text: c.nom + (c.etat === 'Expérimental' ? ' – expérimental' : '') }))); $('conn').addEventListener('change', () => { if (cur && !demoTools) load(cur.name, cur.text, { opt: cur.opt }); });
+  $('demo').append(...Object.entries(CNC.samples).map(([k]) => el('option', { value: k, text: 'Exemple ' + CNC.connectors.find(c => c.id === k).nom.split(' ')[0] }))); $('demo').addEventListener('change', e => { const k = e.target.value; if (k) demo(k); });
+  function demo(k) { const s = CNC.samples[k]; load(s.name, s.text, { demo: true, tools: s.tools, opt: { stock: s.stock, zero: s.zero } }); $('demo').value = k; }
+  const readFile = async f => { if (!f) return; if (f.size > 40e6) return fail('Fichier trop volumineux (plus de 40 Mo).'); loadBytes(f.name, await f.arrayBuffer()); };
+  $('pick').addEventListener('change', e => { readFile(e.target.files[0]); e.target.value = ''; });
+  let dd = 0; addEventListener('dragenter', e => { e.preventDefault(); dd++; $('drop').hidden = false; }); addEventListener('dragover', e => e.preventDefault()); addEventListener('dragleave', () => { if (--dd <= 0) { dd = 0; $('drop').hidden = true; } });
+  addEventListener('drop', e => { e.preventDefault(); dd = 0; $('drop').hidden = true; const f = e.dataTransfer.files[0]; if (f && window.desktop) window.desktop.openDropped(f).then(ok => { if (!ok) readFile(f); }); else readFile(f); });
+
+  /* ---------- Application Windows ---------- */
+  const D = window.desktop;
+  if (D) {
+    $('watch').hidden = false; $('open').addEventListener('click', () => D.open());
+    D.onFile(f => loadBytes(f.name, f.data, f.reload));
+    $('watch').addEventListener('click', async e => { const on = e.currentTarget.getAttribute('aria-pressed') !== 'true', b = e.currentTarget; b.setAttribute('aria-pressed', await D.watch(on)); });
+    D.onUpdate(u => { $('upd').hidden = false; $('updt').textContent = u.text; $('updb').hidden = !u.ready; if (u.hide) setTimeout(() => { $('upd').hidden = true; }, 4000); }); $('updb').addEventListener('click', () => D.install()); D.version().then(v => { document.querySelector('h1').title = 'Version ' + v; });
+  } else $('open').addEventListener('click', () => $('pick').click());
+
+  /* ---------- Démarrage (reprend le fichier ouvert si la page se recharge) ---------- */
+  const hot = window.claude && window.claude.hot, start = d => { if (d && d.text) load(d.name, d.text, { opt: d.opt }); else demo('woodwop'); if (D) D.ready(); };
+  if (hot && hot.snapshot) hot.snapshot(() => cur && !demoTools && cur.text.length < 2e6 ? { name: cur.name, text: cur.text, opt: cur.opt } : {});
+  if (hot && hot.ready) hot.ready(start); else start((hot && hot.data) || {});
+  window.VisuCNC = { get state() { return cur; }, viewer: V, load, demo };
+})();
