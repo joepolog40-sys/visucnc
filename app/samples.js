@@ -1,6 +1,9 @@
 /* Exemples fictifs, un par connecteur, pour la prise en main et les tests. */
 CNC.samples = {
-  woodwop: { name: 'exemple-cote-armoire.mpr', tools: { 101: 16, 102: 8, 130: 6 }, text: String.raw`[H
+  woodwop: {
+    name: 'exemple-cote-armoire.mpr',
+    tools: { 101: 16, 102: 8, 130: 6 },
+    text: String.raw`[H
 VERSION="4.0"
 WW="6.0"
 INCH="0"
@@ -209,8 +212,12 @@ DU="8"
 AN="2"
 AB="128"
 !
-` },
-  biesse: { name: 'exemple-biesse.cix', tools: { E1: 12, LAMA: 4 }, text: `BEGIN ID CID3
+`
+  },
+  biesse: {
+    name: 'exemple-biesse.cix',
+    tools: { E1: 12, LAMA: 4 },
+    text: `BEGIN ID CID3
 	REL= 5.0
 END ID
 
@@ -313,8 +320,12 @@ BEGIN MACRO
 	PARAM,NAME=TH,VALUE=4
 	PARAM,NAME=CRC,VALUE=0
 END MACRO
-` },
-  scm: { name: 'exemple-scm.xcs', tools: { E03: 10 }, text: `// Exemple fictif Maestro
+`
+  },
+  scm: {
+    name: 'exemple-scm.xcs',
+    tools: { E03: 10 },
+    text: `// Exemple fictif Maestro
 CreateFinishedWorkpieceBox("Tablette", 800, 350, 18);
 SelectWorkplane("Top");
 CreateDrill("Trou 1", 50, 60, 12, 8, "", TypeOfProcess.Drilling, "", "-1", 1, -1, -1, "P");
@@ -328,8 +339,14 @@ CreateRoughFinish("Rainure cadre", 6, "", TypeOfProcess.GeneralRouting, "E03", "
 SelectWorkplane("Left");
 CreateDrill("Tourillon 1", 80, 9, 25, 8, "", TypeOfProcess.Drilling, "", "-1", 1, -1, -1, "P");
 CreateDrill("Tourillon 2", 270, 9, 25, 8, "", TypeOfProcess.Drilling, "", "-1", 1, -1, -1, "P");
-` },
-  gcode: { name: 'exemple-gcode.nc', tools: { 1: 12, 2: 6 }, stock: { l: 400, b: 250, t: 18 }, zero: 'dessus', text: `%
+`
+  },
+  gcode: {
+    name: 'exemple-gcode.nc',
+    tools: { 1: 12, 2: 6 },
+    stock: { l: 400, b: 250, t: 18 },
+    zero: 'dessus',
+    text: `%
 (Exemple fictif)
 G21 G90 G17
 T1 M6 (Fraise D=12)
@@ -356,5 +373,6 @@ G80
 G0 Z50
 M30
 %
-` }
+`
+  }
 };

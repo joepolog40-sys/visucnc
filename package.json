@@ -11,15 +11,48 @@
     "test": "node test/test.js",
     "dist": "electron-builder --win --publish never"
   },
-  "dependencies": { "electron-updater": "6.8.12" },
-  "devDependencies": { "electron": "45.6.1", "electron-builder": "26.18.1" },
+  "dependencies": {
+    "electron-updater": "6.8.12"
+  },
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "26.18.1"
+  },
   "build": {
     "appId": "ch.visucnc.app",
     "productName": "VisuCNC",
-    "files": ["app/**/*", "desktop/*.js", "package.json"],
-    "directories": { "buildResources": "desktop/build", "output": "dist" },
-    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "icon": "desktop/build/icon.png" },
-    "nsis": { "oneClick": true, "perMachine": false, "artifactName": "VisuCNC-Installation-${version}.${ext}", "shortcutName": "VisuCNC", "language": "1036" },
-    "publish": [{ "provider": "github", "releaseType": "release" }]
+    "files": [
+      "app/**/*",
+      "desktop/*.js",
+      "package.json"
+    ],
+    "directories": {
+      "buildResources": "desktop/build",
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "desktop/build/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "VisuCNC-Installation-${version}.${ext}",
+      "shortcutName": "VisuCNC",
+      "language": "1036"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "releaseType": "release"
+      }
+    ]
   }
 }
