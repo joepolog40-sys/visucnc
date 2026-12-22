@@ -150,7 +150,7 @@
       if (m.k === 'bevel') {                              // trait incliné : deux parois, le fond et le front de coupe
         const c = CNC.kerf(m, f), q = [-m.h[1], m.h[0]], n = Math.hypot(m.tan, 1), P = (s, l, z) => [c.o[0] + m.h[0] * s + q[0] * l, c.o[1] + m.h[1] * s + q[1] * l, z], put = (P, a, b, c) => [0, 1, 2, 0, 2, 3].forEach(i => v(P[i][0], P[i][1], P[i][2], a, b, c, 1.2));
         const A = l => [P(0, l, S.t), P(c.sf, l, c.z), P(c.sf + m.w, l, c.z + m.dz), P(c.s1, l, S.t)], g = A(0), k = A(c.l), h = m.h;
-        put([g[0], k[0], k[1], g[1]], h[0] / n, h[1] / n, m.tan / n); put([g[1], k[1], k[2], g[2]], -h[0] * m.tan / n, -h[1] * m.tan / n, 1 / n); put([g[2], k[2], k[3], g[3]], -h[0] / n, -h[1] / n, -m.tan / n); if (f < 1) put(k, -q[0], -q[1], 0); else if (m.wedge) this.floor(o, m.wedge, id); return;
+        put([g[0], k[0], k[1], g[1]], h[0] / n, h[1] / n, m.tan / n); put([g[1], k[1], k[2], g[2]], -h[0] * m.tan / n, -h[1] * m.tan / n, 1 / n); put([g[2], k[2], k[3], g[3]], -h[0] / n, -h[1] / n, -m.tan / n); if (f < 1) c.rev ? put(g, q[0], q[1], 0) : put(k, -q[0], -q[1], 0); else if (m.wedge) this.floor(o, m.wedge, id); return;
       }
       if (m.k === 'slit') {                               // rainure de disque : ouverture sur le chant, large comme la corde
         const u = m.u, d = f * Math.hypot(...m.b.map((k, i) => k - m.a[i])), c = Math.sqrt(Math.max(0, 2 * m.R * d - d * d)), n = [-u[1], u[0]], q = m.p.map((k, i) => k - u[i] * .12), P = (s, h) => [q[0] + n[0] * c * s, q[1] + n[1] * c * s, q[2] + m.h * h];

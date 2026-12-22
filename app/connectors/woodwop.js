@@ -234,11 +234,11 @@
           op.geo.push({ k: 'area', z, dia: nb, slot: true, full: /^(MOD)?0$/i.test(o.EM || 'MOD0'), score: ev(o.TV, 0), poly: [[a[0] + n[0] * lo, a[1] + n[1] * lo], [e[0] + n[0] * lo, e[1] + n[1] * lo], [e[0] + n[0] * hi, e[1] + n[1] * hi], [a[0] + n[0] * hi, a[1] + n[1] * hi]] });
           op.way = DIRT[String(o.MN || '').toUpperCase()]; op.info = 'largeur ' + nb + ', prof. ' + Math.round((T - z) * 100) / 100;
         } else if (b.id === 124) {
-          // Lame inclinée. WI = 90 : lame verticale (axe de l'outil couché). La tête est du côté haut, à droite du sens d'avance.
+          // Lame inclinée. WI = 90 : lame verticale (axe de l'outil couché). La tête est du côté haut, à gauche du sens d'avance (constaté dans woodWOP).
           op.kind = 'rainure'; const M = frame(o.KO); if (!F.flat(M) || F.det2(M) < 0) throw new Error('sciage incliné dans un repère incliné ou en miroir');
           const za = ev(o.ZA, T), a = F.pt(M, [ev(o.XA), ev(o.YA), 0]), e = F.pt(M, [ev(o.XE), ev(o.YE), 0]), l = Math.hypot(e[0] - a[0], e[1] - a[1]), wi = ev(o.WI, 90), nb = ev(o.NB, 0) || 3.2, tilt = Math.abs(wi) > 45 ? 90 - Math.abs(wi) : Math.abs(wi), q = tilt * RAD;
           if (!(l > 0)) throw new Error('longueur nulle'); if (tilt < 0) throw new Error('tête sous la pièce (WI ' + wi + ')');
-          const u = [(e[0] - a[0]) / l, (e[1] - a[1]) / l], h = [u[1], -u[0]], z = o.Z_ !== undefined && o.Z_ !== '' ? ev(o.Z_) : za - ev(o.TI) * Math.cos(q), rk = String(o.RK || 'NOWRK').toUpperCase(), sd = /^(WRKR|2)$/.test(rk) ? 1 : /^(WRKL|WRK|1)$/.test(rk) ? -1 : 0, sh = (sd - 1) * nb / 2 / Math.cos(q) + (za - T) * Math.tan(q);
+          const u = [(e[0] - a[0]) / l, (e[1] - a[1]) / l], h = [-u[1], u[0]], z = o.Z_ !== undefined && o.Z_ !== '' ? ev(o.Z_) : za - ev(o.TI) * Math.cos(q), rk = String(o.RK || 'NOWRK').toUpperCase(), sd = /^(WRKL|WRK|1)$/.test(rk) ? 1 : /^(WRKR|2)$/.test(rk) ? -1 : 0, sh = (sd - 1) * nb / 2 / Math.cos(q) + (za - T) * Math.tan(q);
           const W = p => [p[0] + h[0] * sh, p[1] + h[1] * sh];
           op.geo.push({ k: 'bevel', a: W(a), b: W(e), h, tilt, nb, z, score: ev(o.TV, 0), dia: nb }); op.tilt = tilt;
           op.info = 'lame inclinée de ' + Math.round(tilt * 100) / 100 + '°, prof. ' + Math.round((T - z) * 100) / 100;

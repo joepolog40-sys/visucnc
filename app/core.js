@@ -431,7 +431,10 @@ const top = face === 'top' ? T : 0, ax = [0, 0, face === 'top' ? -1 : 1];
   };
   /* Surfaces laissées par une lame inclinée : la paroi, puis le bout du trait. f = part exécutée. Points [x, y, z]. */
   /* Volume d'un trait incliné, dans le plan de coupe : s depuis la paroi finie, entre t0·d et s1 + t1·d à la profondeur d, au-dessus de z + sl·(s − sf). */
-  CNC.kerf = function (m, f) { const d = m.T - m.a[2], l = Math.hypot(m.b[0] - m.a[0], m.b[1] - m.a[1]), c = 1 / Math.hypot(1, m.tan); return { o: [m.a[0] - m.h[0] * d * m.tan, m.a[1] - m.h[1] * d * m.tan], h: m.h, l: l * f, t0: m.tan, s1: m.nb / c, t1: m.tan, z: m.a[2], sl: m.tan, sf: d * m.tan }; };
+  CNC.kerf = function (m, f) {
+    const d = m.T - m.a[2], l = Math.hypot(m.b[0] - m.a[0], m.b[1] - m.a[1]), c = 1 / Math.hypot(1, m.tan), rev = (m.b[1] - m.a[1]) * m.h[0] - (m.b[0] - m.a[0]) * m.h[1] < 0, s = rev ? m.a.map((v, i) => v + (m.b[i] - v) * f) : m.a;
+    return { o: [s[0] - m.h[0] * d * m.tan, s[1] - m.h[1] * d * m.tan], h: m.h, l: l * f, rev, t0: m.tan, s1: m.nb / c, t1: m.tan, z: m.a[2], sl: m.tan, sf: d * m.tan };   // l se compte toujours dans le sens [-h1, h0]
+  };
   CNC.bevel = function (m, f) {
     const L = (p, q) => p.map((v, i) => v + (q[i] - v) * f), b = L(m.a, m.b), h = m.h, w0 = p => [p[0] - h[0] * (m.T - p[2]) * m.tan, p[1] - h[1] * (m.T - p[2]) * m.tan, m.T], w1 = p => [p[0] + h[0] * m.w, p[1] + h[1] * m.w, p[2] + m.dz];
     return [[w0(m.a), w0(b), b, m.a], [m.a, b, w1(b), w1(m.a)]];
