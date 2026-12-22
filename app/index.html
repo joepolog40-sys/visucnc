@@ -23,7 +23,7 @@ button[aria-pressed=true],button[aria-selected=true]{background:var(--ink);color
 <style>
 header{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:10px 16px;background:var(--pan);border-bottom:1px solid var(--line)}
 h1{font-size:19px;line-height:1.1;margin:0;font-weight:700}#file{flex:1 1 200px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#file b{color:var(--ink);font-weight:600}
-header select{width:186px}#upd{flex:1 0 100%;display:flex;gap:12px;align-items:center;background:var(--soft);border-radius:6px;padding:6px 12px}
+header select{width:168px}#upd{flex:1 0 100%;display:flex;gap:12px;align-items:center;background:var(--soft);border-radius:6px;padding:6px 12px}
 </style>
 <header>
   <h1>VisuCNC</h1>
@@ -31,6 +31,7 @@ header select{width:186px}#upd{flex:1 0 100%;display:flex;gap:12px;align-items:c
   <button id="watch" aria-pressed="false" hidden title="Recharge la 3D à chaque nouvel export du même fichier">Suivre le fichier</button>
   <label class="sr" for="conn">Format</label><select id="conn"></select>
   <label class="sr" for="demo">Exemples</label><select id="demo"><option value="">Exemples…</option></select>
+  <button id="cmp" title="Montre en rouge ce qui manque dans le programme par rapport au dessin">Comparer au dessin (STEP)</button><input id="pstep" type="file" accept=".stp,.step" hidden>
   <button id="open" class="main">Ouvrir un fichier</button><input id="pick" type="file" hidden>
   <div id="upd" hidden><span id="updt"></span><button id="updb" hidden>Redémarrer et mettre à jour</button></div>
 </header>
@@ -53,7 +54,7 @@ canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab;outlin
     <div style="position:relative;min-height:0"><canvas id="cv" tabindex="0" aria-label="Pièce usinée en 3D. Flèches pour tourner, plus et moins pour zoomer."></canvas>
       <span class="ax" data-i="0" style="color:#d3221a">X</span><span class="ax" data-i="1" style="color:light-dark(#0b7a33,#4fd07d)">Y</span><span class="ax" data-i="2" style="color:var(--acc)">Z</span><span id="pin" hidden>!</span></div>
     <div class="float" id="views"></div>
-    <div class="float" id="opts"><button id="oPath" aria-pressed="false">Trajets</button><button id="oTint" aria-pressed="false">Couleurs par usinage</button><button id="oRaw" aria-pressed="true" hidden>Panneau brut</button><button id="oHid" aria-pressed="false" hidden>Voir à travers</button><button id="oFol" aria-pressed="false">Suivre l'outil</button><button id="oLow" aria-pressed="false" hidden>Zones sans ventouse</button></div>
+    <div class="float" id="opts"><button id="oPath" aria-pressed="false">Trajets</button><button id="oTint" aria-pressed="false">Couleurs par usinage</button><button id="oRaw" aria-pressed="true" hidden>Panneau brut</button><button id="oDif" aria-pressed="true" hidden>Écarts avec le dessin</button><button id="oHid" aria-pressed="false" hidden>Voir à travers</button><button id="oFol" aria-pressed="false">Suivre l'outil</button><button id="oLow" aria-pressed="false" hidden>Zones sans ventouse</button></div>
     <div id="play"><button id="go" class="main" aria-label="Lire la simulation">Lire</button><div><label class="sr" for="tl">Avancement</label><input id="tl" type="range" min="0" max="1000" value="1000" step="1"></div><div><label class="sr" for="spd">Vitesse</label><select id="spd"><option value=".5">0,5×</option><option value="1" selected>1× (réel)</option><option value="3">3×</option><option value="10">10×</option></select></div></div>
     <div id="fail" role="alert" hidden><b>Lecture impossible</b><p></p></div>
     <div id="drop" hidden>Déposer le fichier CNC ici</div>
@@ -92,6 +93,7 @@ canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab;outlin
 <script src="connectors/gcode.js"></script>
 <script src="samples.js"></script>
 <script src="machines.js"></script>
+<script src="step.js"></script>
 <script src="viewer.js"></script>
 <script src="ui.js"></script>
 </body>

@@ -23,13 +23,17 @@ function components(file, buf) {
   }
   return near;
 }
+/* Dessin du même nom à côté du programme (04_Chassis.mpr + 04_Chassis.stp) : comparé automatiquement. */
+function drawing(file) {
+  try { const dir = path.dirname(file), base = path.basename(file, path.extname(file)).normalize('NFC').toLowerCase(), n = fs.readdirSync(dir).find(f => /\.(stp|step)$/i.test(f) && f.replace(/\.[^.]+$/, '').normalize('NFC').toLowerCase() === base); if (n && fs.statSync(path.join(dir, n)).size < 80e6) return { name: n, data: new Uint8Array(fs.readFileSync(path.join(dir, n))) }; } catch (e) { log(e); } return null;
+}
 function send(file, reload) {
   if (!allowed(file)) return false;
   try {
     if (fs.statSync(file).size > 40e6) { dialog.showErrorBox('VisuCNC', 'Fichier trop volumineux (plus de 40 Mo).'); return false; }
     const buf = fs.readFileSync(file);
     if (!reload) { const old = current; current = file; if (watching) { if (old) fs.unwatchFile(old); follow(); } }
-    win.webContents.send('file', { name: path.basename(file), data: new Uint8Array(buf), near: components(file, buf), reload: !!reload }); return true;
+    win.webContents.send('file', { name: path.basename(file), data: new Uint8Array(buf), near: components(file, buf), step: drawing(file), reload: !!reload }); return true;
   } catch (e) { if (!reload) dialog.showErrorBox('VisuCNC', 'Lecture impossible : ' + e.message); return false; }
 }
 function follow() { fs.watchFile(current, { interval: 1000 }, (a, b) => { if (a.mtimeMs !== b.mtimeMs && a.size > 0) setTimeout(() => send(current, true), 250); }); }

@@ -70,7 +70,7 @@
     constructor(canvas, onChange) {
       this.cv = canvas; this.onChange = onChange || (() => { }); const gl = this.gl = canvas.getContext('webgl2', { antialias: true, alpha: true, premultipliedAlpha: false, preserveDrawingBuffer: false });
       if (!gl) throw new Error('WebGL 2 indisponible');
-      this.cam = { yaw: -.55, pitch: .85, dist: 900, c: [0, 0, 0] }; this.sel = -1; this.paths = false; this.tint = 0; this.rawView = true; this.time = 0; this.build = null; this.maxMap = 4096;
+      this.cam = { yaw: -.55, pitch: .85, dist: 900, c: [0, 0, 0] }; this.sel = -1; this.paths = false; this.tint = 0; this.showDiff = true; this.rawView = true; this.time = 0; this.build = null; this.maxMap = 4096;
       this.colors = { wood: [.86, .73, .55], core: [.72, .57, .4], acc: [.05, .36, 1], line: [.1, .1, .12], tool: [.55, .58, .62], kinds: [[.16, .5, .73], [.5, .36, .7], [.93, .55, .14], [.2, .6, .42], [.83, .3, .42], [.5, .5, .5]] };
       this.init(); this.controls();
       this.losses = 0;
@@ -88,7 +88,7 @@
       const gl = this.gl; this.pH = this.prog(VS_H, FS_H); this.pM = this.prog(VS_M, FS_M); this.pL = this.prog(VS_L, FS_L); this.pT = this.prog(VS_T, FS_T);
       this.maps = null;
       const mk = (pr, defs) => { const v = gl.createVertexArray(), b = gl.createBuffer(); gl.bindVertexArray(v); gl.bindBuffer(gl.ARRAY_BUFFER, b); const st = defs.reduce((a, d) => a + d[1], 0) * 4; let o = 0; for (const [n, c] of defs) { const l = gl.getAttribLocation(pr.p, n); if (l >= 0) { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, c, gl.FLOAT, false, st, o); } o += c * 4; } gl.bindVertexArray(null); return { v, b, n: 0 }; };
-      this.gH = mk(this.pH, [['a', 4]]); this.gP = mk(this.pH, [['a', 4]]); this.gL = mk(this.pL, [['a', 3], ['k', 1]]); this.gA = mk(this.pL, [['a', 3], ['k', 1]]); this.gZ = mk(this.pL, [['a', 3], ['k', 1]]); const M = [['a', 4], ['n', 4]]; this.gB = mk(this.pM, M); this.gF = mk(this.pM, M); this.gQ = mk(this.pM, M); this.gT = mk(this.pT, [['a', 3], ['n', 3]]);
+      this.gH = mk(this.pH, [['a', 4]]); this.gP = mk(this.pH, [['a', 4]]); this.gL = mk(this.pL, [['a', 3], ['k', 1]]); this.gA = mk(this.pL, [['a', 3], ['k', 1]]); this.gZ = mk(this.pL, [['a', 3], ['k', 1]]); this.gD = mk(this.pL, [['a', 3], ['k', 1]]); const M = [['a', 4], ['n', 4]]; this.gB = mk(this.pM, M); this.gF = mk(this.pM, M); this.gQ = mk(this.pM, M); this.gT = mk(this.pT, [['a', 3], ['n', 3]]);
       const t = [], N = 40, P = (i, z) => [Math.cos(i * 2 * Math.PI / N), Math.sin(i * 2 * Math.PI / N), z];
       for (let i = 0; i < N; i++) { const a = P(i, 0), b = P(i + 1, 0), c = P(i, 1), d = P(i + 1, 1), na = [a[0], a[1], 0], nb = [b[0], b[1], 0]; t.push(...a, ...na, ...b, ...nb, ...c, ...na, ...c, ...na, ...b, ...nb, ...d, ...nb, 0, 0, 1, 0, 0, 1, ...c, 0, 0, 1, ...d, 0, 0, 1, 0, 0, 0, 0, 0, -1, ...b, 0, 0, -1, ...a, 0, 0, -1); }
       this.put(this.gT, t, 6);
@@ -234,7 +234,7 @@
       if (this.paths && this.gL.n) { gl.uniform1f(this.pL.u.uB, .2); gl.uniform1f(this.pL.u.uSel, this.sel); gl.uniform1f(this.pL.u.uAl, .75); gl.uniform3fv(this.pL.u.uC, C.line); gl.uniform3fv(this.pL.u.uC2, C.acc); gl.bindVertexArray(this.gL.v); gl.drawArrays(gl.LINES, 0, this.gL.n); gl.uniform1f(this.pL.u.uAl, .16); gl.depthMask(false); gl.depthFunc(gl.GREATER); gl.drawArrays(gl.LINES, 0, this.gL.n); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); }
       if (this.low && this.gZ.n) { gl.uniform1f(this.pL.u.uB, 0); gl.uniform1f(this.pL.u.uSel, -1); gl.uniform1f(this.pL.u.uAl, .6); gl.uniform3fv(this.pL.u.uC, [.85, .1, .08]); gl.depthFunc(gl.LESS); gl.bindVertexArray(this.gZ.v); gl.drawArrays(gl.TRIANGLES, 0, this.gZ.n); gl.depthFunc(gl.LEQUAL); }
       gl.disable(gl.DEPTH_TEST); gl.uniform1f(this.pL.u.uB, 0); gl.uniform1f(this.pL.u.uSel, -1); gl.uniform1f(this.pL.u.uAl, 1); gl.uniformMatrix4fv(this.pL.u.uVP, false, m.V0); gl.uniform3fv(this.pL.u.uE, m.e0); gl.bindVertexArray(this.gA.v); [[.85, .12, .1], [.05, .55, .2], [.05, .3, .9]].forEach((c, i) => { gl.uniform3fv(this.pL.u.uC, c); gl.drawArrays(gl.LINES, i * 2, 2); });
-      if (this.hidden) this.drawHidden(gl, m.VP);
+      if (this.hidden) this.drawHidden(gl, m.VP); if (this.showDiff && this.diff && this.diff.length) this.drawDiff(gl, m.VP);
       if (this.tip && this.tip.m.k !== 'drop' && this.tip.m.k !== 'flip') this.drawTool(gl, m.VP);
       gl.bindVertexArray(null); this.onChange(this);
     }
@@ -243,6 +243,17 @@
         const A = Math.abs(W[2]) > .9 ? [1, 0, 0] : [0, 0, 1], X = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], V = X(W, A), l = Math.hypot(...V), Q = V.map(v => v / l), R = X(Q, W);
         gl.uniform3fv(U.uP, o); gl.uniform3fv(U.uU, R); gl.uniform3fv(U.uV, Q); gl.uniform3fv(U.uW, W); gl.uniform2f(U.uD, r, len); gl.uniform3fv(U.uC, col); gl.drawArrays(gl.TRIANGLES, 0, this.gT.n);
       };
+    }
+    /* Écarts avec le dessin : zones et trous manquants, visibles à travers le bois. k = 0 manque, 1 en trop. */
+    setDiff(list) {
+      this.diff = list || []; const o = []; for (const d of this.diff) if (d.shape && d.shape.k === 'zone') for (const [a, b, c, e] of d.shape.runs) for (const [x, y] of [[a, b], [c, b], [c, e], [a, b], [c, e], [a, e]]) o.push(x, y, d.shape.z + (d.shape.low ? -.4 : .4), d.shape.extra ? 1 : 0);
+      this.put(this.gD, o, 4); this.draw();
+    }
+    drawDiff(gl, VP) {
+      const U = this.pL.u; gl.disable(gl.DEPTH_TEST);
+      if (this.gD.n) { gl.useProgram(this.pL.p); gl.uniformMatrix4fv(U.uVP, false, VP); gl.uniform3fv(U.uE, this.last.e); gl.uniform1f(U.uB, 0); gl.uniform1f(U.uAl, .62); gl.uniform1f(U.uSel, -1); gl.uniform3fv(U.uC, [.88, .08, .06]); gl.bindVertexArray(this.gD.v); gl.drawArrays(gl.TRIANGLES, 0, this.gD.n); }
+      const H = this.diff.filter(d => d.shape && d.shape.k === 'cyl'); if (H.length) { const V = this.pT.u; gl.useProgram(this.pT.p); gl.uniformMatrix4fv(V.uVP, false, VP); gl.uniformMatrix3fv(V.uR, false, this.last.R3); gl.uniform1f(V.uA, .7); gl.bindVertexArray(this.gT.v); const cyl = this.cylinder(gl, V); for (const { shape: h } of H) cyl(h.a.map((v, i) => v - h.u[i] * .5), h.u, h.r, h.l + 1, [1, .1, .07]); }
+      gl.enable(gl.DEPTH_TEST);
     }
     /* Perçages et rainures de chant vus à travers le bois. */
     drawHidden(gl, VP) {

@@ -5,7 +5,7 @@
   const KEY = 'visucnc.v1', fmt = v => (Math.round(v * 100) / 100).toString().replace('.', ','), num = s => parseFloat(String(s).replace(',', '.'));
   let mem = { prof: 'Ma CNC', profiles: { 'Ma CNC': {} } }; try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.profiles && s.profiles[s.prof]) mem = s; } catch (e) { }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(mem)); } catch (e) { } };
-  let cur = null, V = null, sel = -1, playing = 0, aim = -1, demoTools = null;      // cur = { name, text, conn, job, build, opt }
+  let step = null, cur = null, V = null, sel = -1, playing = 0, aim = -1, demoTools = null;      // cur = { name, text, conn, job, build, opt }
   let comps = {}; try { comps = JSON.parse(localStorage.getItem('visucnc.composants')) || {}; } catch (e) { }
   const saveComps = () => { try { localStorage.setItem('visucnc.composants', JSON.stringify(comps)); } catch (e) { } };
   async function addComps(files) { for (const f of files) if (/\.mpr$/i.test(f.name) && f.size < 2e6) comps[f.name.toLowerCase()] = decode(await f.arrayBuffer()); saveComps(); load(cur.name, cur.text, { keep: true }); }
@@ -32,7 +32,7 @@
     load(name, decode(buf), { keep, near });
   }
   function load(name, text, o) {
-    o = o || {}; stop(); if (!o.keep) { demoTools = o.tools ? { ...o.tools } : null; demoParams = {}; if (!o.demo) $('demo').value = ''; }
+    o = o || {}; stop(); if (!o.keep) step = null; if (!o.keep) { demoTools = o.tools ? { ...o.tools } : null; demoParams = {}; if (!o.demo) $('demo').value = ''; }
     const id = $('conn').value, conn = o.demo ? CNC.detect(text, name) : CNC.pickFormat(text, name, id); if (conn && (id || o.demo) && conn.id !== id) $('conn').value = conn.id;   // la liste suit le vrai format du fichier
     if (!conn) { fail('Format non reconnu pour « ' + name + ' ». Choisir le format dans la liste en haut. S\'il n\'y figure pas, un connecteur doit être ajouté.'); return; }
     try {
@@ -45,7 +45,24 @@
     cur.build = CNC.build(cur.job, tools(), params()); pin(null); $('oLow').hidden = true; const S = cur.job.fin || cur.job.stock;
     $('file').replaceChildren(el('b', { text: cur.name }), ' · ' + [S.x1 - S.x0, S.y1 - S.y0, S.t].map(fmt).join(' × ') + ' mm · ' + cur.conn.nom + (cur.conn.etat === 'Expérimental' ? ' (expérimental)' : ''));
     const raw = cur.job.fin && (cur.job.fin.x1 !== cur.job.stock.x1 || cur.job.fin.y1 !== cur.job.stock.y1 || cur.job.stock.x0 || cur.job.stock.y0); $('oRaw').hidden = !raw;
-    $('oHid').hidden = !cur.build.moves.some(m => m.k === 'cyl' || m.k === 'slit'); if (V) { V.load(cur.job, cur.build, keep); $('oLow').hidden = !V.hasLow; } $('tl').value = 1000; if (V && keep) V.seek(cur.build.total); ops(); checks(); toolTab(); code(); strip(); shown = -2; card(sel); status();
+    $('oHid').hidden = !cur.build.moves.some(m => m.k === 'cyl' || m.k === 'slit'); if (V) { V.load(cur.job, cur.build, keep); $('oLow').hidden = !V.hasLow; } $('tl').value = 1000; if (V && keep) V.seek(cur.build.total); diff(); ops(); checks(); toolTab(); code(); strip(); shown = -2; card(sel); status();
+  }
+
+  /* ---------- Comparaison avec le dessin (STEP) ---------- */
+  function openStep(name, text) {
+    if (!cur) return; const b = $('cmp'); stop(); b.disabled = true; b.textContent = 'Comparaison…';
+    setTimeout(() => { try { step = { name, solids: CNC.readStep(text), error: '' }; } catch (e) { step = { name, solids: null, error: e.message }; } b.disabled = false; b.textContent = 'Comparer au dessin (STEP)'; if (V) { V.showDiff = true; $('oDif').setAttribute('aria-pressed', 'true'); } diff(); checks(); tab($('t-chk')); }, 30);
+  }
+  function diff() {
+    if (step && step.solids) { try { step.res = CNC.compareStep(cur.job, cur.build, step.solids, tools()); step.error = ''; } catch (e) { step.res = null; step.error = e.message; } }
+    const L = step && step.res ? step.res.list : [], show = L.some(d => d.shape); $('oDif').hidden = !show; if (V) V.setDiff(L);
+  }
+  function diffRows() {
+    if (!step) return []; const R = step.res, H = el('h2', { text: 'Comparaison avec ' + step.name }); if (!R) return [H, el('p', { class: 'bad', text: 'Comparaison impossible : ' + step.error })];
+    const lab = { erreur: 'Écart', attention: 'À vérifier', info: 'Info' }, bad = R.list.filter(d => d.lvl === 'erreur').length, warn = R.list.filter(d => d.lvl === 'attention').length;
+    return [H, el('p', { text: bad || warn ? [bad ? bad + (bad > 1 ? ' écarts' : ' écart') : '', warn ? warn + ' à vérifier' : ''].filter(Boolean).join(', ') + '. En rouge dans la vue 3D.' : 'Aucun écart trouvé sur les perçages, découpes, poches et rainures comparés.' }),
+      ...R.list.map(d => { const b = el('button', { class: 'row chk', onclick: () => { if (V) { stop(); V.rest = true; V.seek(cur.build.total); $('tl').value = 1000; status(); } if (d.op >= 0) select(d.op, false); if (d.p) { pin(d.p); if (V && d.shape && d.shape.k === 'zone') V.look(V.world(d.p), 900); } } }); b.append(el('i'), el('span', {}, el('b', { class: d.lvl, text: lab[d.lvl] }), el('small', { text: d.text }))); b.firstChild.style.setProperty('--k', d.lvl === 'erreur' ? 'var(--err)' : d.lvl === 'attention' ? 'var(--warn)' : 'var(--mut)'); return b; }),
+      el('p', { text: 'Non comparés : chanfreins, faces inclinées, formes libres' + (R.skip ? ' (' + R.skip + ' dans ce dessin)' : '') + ' et rainures de chant. Les angles laissés ronds par la fraise sont ignorés.' + (cur.build.unknown.length ? ' Un diamètre d\'outil manque encore, ce qui peut fausser les bords.' : '') }), el('h2', { text: 'Contrôles du programme' })];
   }
 
   /* ---------- Onglets ---------- */
@@ -86,8 +103,8 @@
   function ops() { const J = cur.job, max = 1500; $('ops').replaceChildren(...(J.ops.length ? [el('p', { text: 'Durée estimée : ' + dur(cur.build.cycle) + ', sans les changements d\'outil ni les gestes manuels. La lecture à 1× est en temps réel.' })] : []), ...(J.title ? [el('p', { text: J.title })] : []), ...J.ops.slice(0, max).map(row), ...(J.ops.length > max ? [el('p', { text: 'Liste limitée aux ' + max + ' premiers usinages. Les ' + J.ops.length + ' sont simulés en 3D.' })] : []), ...(J.ops.length ? [] : [el('p', { text: 'Aucun usinage dans ce fichier.' })])); }
   function checks() {
     const seen = new Map(), C = []; cur.build.checks.forEach(c => { const q = c.lvl === 'info' && c.op >= 0 && seen.get(c.msg); if (q) q.also.push(c.op + 1); else { const d = { ...c, also: [] }; seen.set(c.msg, d); C.push(d); } });
-    const bad = C.filter(c => c.lvl !== 'info').length, lab = { erreur: 'Erreur', attention: 'Attention', info: 'Info' }; $('t-chk').querySelector('.n').textContent = bad || '';
-    $('chk').replaceChildren(...(C.length ? C.map(c => { const o = cur.job.ops[c.op], b = el('button', { class: 'row chk', onclick: () => { if (o) select(c.op, false); if (o && o.flip && V && o.t0 >= 0) { stop(); V.seek(o.t0); $('tl').value = 1000 * o.t0 / cur.build.total; status(); } if (c.p) pin(c.p); } }); b.append(el('i'), el('span', {}, el('b', { class: c.lvl, text: lab[c.lvl] + (o ? ' · ' + (c.op + 1) + '. ' + o.name : '') }), el('small', { text: c.msg + (c.also.length ? ' · aussi étapes ' + c.also.slice(0, 12).join(', ') + (c.also.length > 12 ? '…' : '') : '') }))); b.firstChild.style.setProperty('--k', c.lvl === 'erreur' ? 'var(--err)' : c.lvl === 'attention' ? 'var(--warn)' : 'var(--mut)'); return b; }) : [el('p', { text: 'Rien à signaler sur la géométrie de ce fichier. Cela ne garantit pas qu\'il est sûr sur la machine.' })]), el('h2', { text: 'Ce qui est contrôlé' }), el('p', { text: 'Trous et rainures qui se croisent, trous en double, perçages hors du panneau ou qui traversent, matière restante, ordre du calibrage, passage sous le panneau, diamètre et longueur des outils saisis.' }), el('h2', { text: 'Ce qui n\'est PAS contrôlé' }), el('p', { text: 'Ventouses, butées, volume de la tête et des autres outils, limites des axes : ces données sont dans la machine, pas dans le fichier. Le bouton « Zones sans ventouse » montre où l\'outil passe sous le panneau.' }));
+    const bad = C.filter(c => c.lvl !== 'info').length, lab = { erreur: 'Erreur', attention: 'Attention', info: 'Info' }; $('t-chk').querySelector('.n').textContent = bad + (step && step.res ? step.res.list.filter(d => d.lvl !== 'info').length : 0) || '';
+    $('chk').replaceChildren(...diffRows(), ...(C.length ? C.map(c => { const o = cur.job.ops[c.op], b = el('button', { class: 'row chk', onclick: () => { if (o) select(c.op, false); if (o && o.flip && V && o.t0 >= 0) { stop(); V.seek(o.t0); $('tl').value = 1000 * o.t0 / cur.build.total; status(); } if (c.p) pin(c.p); } }); b.append(el('i'), el('span', {}, el('b', { class: c.lvl, text: lab[c.lvl] + (o ? ' · ' + (c.op + 1) + '. ' + o.name : '') }), el('small', { text: c.msg + (c.also.length ? ' · aussi étapes ' + c.also.slice(0, 12).join(', ') + (c.also.length > 12 ? '…' : '') : '') }))); b.firstChild.style.setProperty('--k', c.lvl === 'erreur' ? 'var(--err)' : c.lvl === 'attention' ? 'var(--warn)' : 'var(--mut)'); return b; }) : [el('p', { text: 'Rien à signaler sur la géométrie de ce fichier. Cela ne garantit pas qu\'il est sûr sur la machine.' })]), el('h2', { text: 'Ce qui est contrôlé' }), el('p', { text: 'Trous et rainures qui se croisent, trous en double, perçages hors du panneau ou qui traversent, matière restante, ordre du calibrage, passage sous le panneau, diamètre et longueur des outils saisis.' }), el('h2', { text: 'Ce qui n\'est PAS contrôlé' }), el('p', { text: 'Ventouses, butées, volume de la tête et des autres outils, limites des axes : ces données sont dans la machine, pas dans le fichier. Le bouton « Zones sans ventouse » montre où l\'outil passe sous le panneau.' }));
   }
   function toolTab() {
     const T = tools(), P = params(), used = new Set(cur.job.ops.filter(o => o.tool && o.geo.some(g => !(g.dia > 0) && (g.k !== 'area' || o.kind === 'poche'))).map(o => String(o.tool))), here = new Map(); cur.job.ops.forEach(o => { const k = CNC.toolKey(o); if (k && o.geo.length && !here.has(k)) here.set(k, o); }); const all = [...new Set([...here.keys(), ...Object.keys(T), ...Object.keys(P)])].sort((a, b) => a.localeCompare(b, 'fr', { numeric: true })), miss = [...used].filter(t => !(T[t] > 0)).length; $('t-tool').querySelector('.n').textContent = miss || '';
@@ -143,14 +160,14 @@
     L.push(['Avance', m.k === 'move' ? 'rapide' : fmt(m.dur > .0011 ? Math.hypot(m.b[0] - m.a[0], m.b[1] - m.a[1], m.b[2] - m.a[2]) / m.dur * .06 : K.feed) + ' m/min' + (K.feedSrc === 'estimé' ? ' ≈' : '')], ['Rotation', K.rpm ? K.rpm + ' tr/min' : o.spin || 'à saisir'], ['X', p[0].toFixed(1)], ['Y', p[1].toFixed(1)], ['Z', p[2].toFixed(1)], ['Reste', dur(Math.max(0, cur.build.total - V.time))]);
     h.replaceChildren(...L.map(([a, b]) => el('div', {}, el('span', { text: a }), el('b', { text: b.replace('.', ',') }))));
   }
-  function run() { V.sel = -1; $('go').textContent = 'Pause'; const on = playing; playing = performance.now(); if (!on) requestAnimationFrame(step); }
+  function run() { V.sel = -1; $('go').textContent = 'Pause'; const on = playing; playing = performance.now(); if (!on) requestAnimationFrame(tick); }
   const chant = o => { if (o.kind === 'chant' && o.geo[0]) V.showSide(o.geo[0].dir); };
   function playFrom(i) {                                   // clic sur une étape : lecture 2 s avant son début
     select(i, false); const o = cur.job.ops[i]; if (!V) return; if (!(o.t0 >= 0)) { stop(); select(i, false); pin(o.at || null); return; }
     pin(null); aim = i; V.seek(Math.max(0, o.t0 - 2 * $('spd').value)); chant(o); run();
   }
   function stop() { playing = 0; aim = -1; $('go').textContent = 'Lire'; if (cur) status(); }
-  function step(t) { if (!playing) return; const dt = Math.max(0, Math.min(.1, (t - playing) / 1000)); playing = Math.max(1, t); V.seek(V.time + dt * $('spd').value); $('tl').value = 1000 * V.time / cur.build.total; follow(); status(); if (V.time >= cur.build.total) return stop(); requestAnimationFrame(step); }
+  function tick(t) { if (!playing) return; const dt = Math.max(0, Math.min(.1, (t - playing) / 1000)); playing = Math.max(1, t); V.seek(V.time + dt * $('spd').value); $('tl').value = 1000 * V.time / cur.build.total; follow(); status(); if (V.time >= cur.build.total) return stop(); requestAnimationFrame(tick); }
   function follow() { const i = V.index(V.time), m = cur.build.moves[i]; if (m && m.op >= aim) aim = -1; if (m && m.op !== sel && playing && aim < 0) { sel = m.op; card(sel); if (V.follow) chant(cur.job.ops[sel]); document.querySelectorAll('#ops .row').forEach(r => r.classList.toggle('sel', +r.dataset.op === sel)); const r = document.querySelector('#ops .row.sel'); if (r && !$('ops').hidden) r.scrollIntoView({ block: 'nearest' }); if (!$('code').hidden) code(); } }
   $('go').addEventListener('click', () => { if (!V || !cur || !cur.build.moves.length) return; if (playing) return stop(); if (V.time >= cur.build.total) V.seek(0); run(); });
   $('tl').addEventListener('input', e => { if (!V || !cur) return; stop(); V.seek(cur.build.total * e.target.value / 1000); status(); });
@@ -158,12 +175,14 @@
   /* ---------- Commandes ---------- */
   [['iso', '3D'], ['dessus', 'Dessus'], ['dessous', 'Dessous'], ['avant', 'Avant'], ['arriere', 'Arrière'], ['gauche', 'Gauche'], ['droite', 'Droite']].forEach(([k, l]) => $('views').append(el('button', { text: l, onclick: () => V && cur && V.view(k) })));
   const tog = (id, f) => $(id).addEventListener('click', e => { const on = e.currentTarget.getAttribute('aria-pressed') !== 'true'; e.currentTarget.setAttribute('aria-pressed', on); if (V) { f(on); V.draw(); } });
-  tog('oPath', on => V.paths = on); tog('oTint', on => V.tint = on ? 1 : 0); tog('oRaw', on => { V.rawView = on; }); tog('oLow', on => { V.low = on; if (on) { stop(); V.rest = true; V.view('dessous'); } }); tog('oHid', on => { V.hidden = on; }); tog('oFol', on => { pin(null); V.setFollow(on); });
+  tog('oPath', on => V.paths = on); tog('oTint', on => V.tint = on ? 1 : 0); tog('oRaw', on => { V.rawView = on; }); tog('oLow', on => { V.low = on; if (on) { stop(); V.rest = true; V.view('dessous'); } }); tog('oDif', on => { V.showDiff = on; }); tog('oHid', on => { V.hidden = on; }); tog('oFol', on => { pin(null); V.setFollow(on); });
   if (V) V.onPick = i => { select(i, false); };
   $('conn').append(...[...CNC.connectors].sort((a, b) => (b.id === CNC.defaultFormat) - (a.id === CNC.defaultFormat)).map(c => el('option', { value: c.id, text: c.nom + (c.etat === 'Expérimental' ? ' – expérimental' : '') })), el('option', { value: '', text: 'Format automatique' })); $('conn').value = CNC.defaultFormat; $('conn').addEventListener('change', () => { if (cur && !demoTools) load(cur.name, cur.text, { opt: cur.opt }); });
   $('demo').append(...Object.entries(CNC.samples).map(([k]) => el('option', { value: k, text: 'Exemple ' + CNC.connectors.find(c => c.id === k).nom.split(' ')[0] }))); $('demo').addEventListener('change', e => { const k = e.target.value; if (k) demo(k); });
   function demo(k) { const s = CNC.samples[k]; load(s.name, s.text, { demo: true, tools: s.tools, opt: { stock: s.stock, zero: s.zero } }); $('demo').value = k; }
-  const readFile = async f => { if (!f) return; if (f.size > 40e6) return fail('Fichier trop volumineux (plus de 40 Mo).'); loadBytes(f.name, await f.arrayBuffer()); };
+  const stepFile = async f => { if (!f) return; if (f.size > 80e6) return fail('Dessin trop volumineux (plus de 80 Mo).'); openStep(f.name, decode(await f.arrayBuffer())); };
+  $('cmp').addEventListener('click', () => $('pstep').click()); $('pstep').addEventListener('change', e => { stepFile(e.target.files[0]); e.target.value = ''; });
+  const readFile = async f => { if (!f) return; if (/\.(stp|step)$/i.test(f.name)) return stepFile(f); if (f.size > 40e6) return fail('Fichier trop volumineux (plus de 40 Mo).'); loadBytes(f.name, await f.arrayBuffer()); };
   $('pick').addEventListener('change', e => { readFile(e.target.files[0]); e.target.value = ''; });
   let dd = 0; addEventListener('dragenter', e => { e.preventDefault(); dd++; $('drop').hidden = false; }); addEventListener('dragover', e => e.preventDefault()); addEventListener('dragleave', () => { if (--dd <= 0) { dd = 0; $('drop').hidden = true; } });
   addEventListener('drop', e => { e.preventDefault(); dd = 0; $('drop').hidden = true; const f = e.dataTransfer.files[0]; if (f && window.desktop) window.desktop.openDropped(f).then(ok => { if (!ok) readFile(f); }); else readFile(f); });
@@ -172,7 +191,7 @@
   const D = window.desktop;
   if (D) {
     $('watch').hidden = false; $('open').addEventListener('click', () => D.open());
-    D.onFile(f => { const near = {}; for (const k in f.near || {}) near[k] = decode(f.near[k]); loadBytes(f.name, f.data, f.reload, near); });
+    D.onFile(f => { setTimeout(() => { if (f.step && cur && cur.name === f.name && !step) openStep(f.step.name, decode(f.step.data)); }, 60); const near = {}; for (const k in f.near || {}) near[k] = decode(f.near[k]); loadBytes(f.name, f.data, f.reload, near); });
     $('watch').addEventListener('click', async e => { const on = e.currentTarget.getAttribute('aria-pressed') !== 'true', b = e.currentTarget; b.setAttribute('aria-pressed', await D.watch(on)); });
     D.onUpdate(u => { $('upd').hidden = false; $('updt').textContent = u.text; $('updb').hidden = !u.ready; if (u.hide) setTimeout(() => { $('upd').hidden = true; }, 4000); }); $('updb').addEventListener('click', () => D.install()); D.version().then(v => { document.querySelector('h1').title = 'Version ' + v; });
   } else $('open').addEventListener('click', () => $('pick').click());
@@ -181,5 +200,5 @@
   const hot = window.claude && window.claude.hot, start = d => { if (d && d.text) load(d.name, d.text, { opt: d.opt }); else demo('woodwop'); if (D) D.ready(); };
   if (hot && hot.snapshot) hot.snapshot(() => cur && !demoTools && cur.text.length < 2e6 ? { name: cur.name, text: cur.text, opt: cur.opt } : {});
   if (hot && hot.ready) hot.ready(start); else start((hot && hot.data) || {});
-  window.VisuCNC = { get state() { return cur; }, viewer: V, load, demo };
+  window.VisuCNC = { get state() { return cur; }, viewer: V, load, demo, openStep, get step() { return step; } };
 })();

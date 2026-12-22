@@ -49,3 +49,9 @@ Repère commun en mm : X longueur, Y largeur, Z = 0 sous le panneau. Géométrie
 ## Essayer sur son PC
 
 Avec Node.js 22 : `npm install`, `node desktop/build/icone.js`, puis `npm start`. `npm test` lance les tests.
+
+## Comparer au dessin (STEP)
+
+« Comparer au dessin (STEP) » montre en rouge ce qui manque dans le programme CNC : trous, ouvertures, poches, rainures et battues. Un fichier `.stp` du même nom que le programme, dans le même dossier, est comparé automatiquement. Tout se passe sur l'ordinateur, rien n'est envoyé.
+
+Non comparés : chanfreins, faces inclinées, formes libres et rainures de chant.
