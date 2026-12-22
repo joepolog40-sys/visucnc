@@ -218,6 +218,14 @@
               if (!inside(end[0], end[1], .01)) say('attention', oi, 'Le perçage de chant finit hors du panneau : vérifier le sens et la profondeur', end);
             }
           }
+        } else if (g.k === 'bevel') {                       // lame inclinée, tête du côté haut
+          const q = g.tilt * Math.PI / 180, tan = Math.tan(q), ax = [0, 0, -1], tip = (p, z) => [p[0] + g.h[0] * (T - z) * tan, p[1] + g.h[1] * (T - z) * tan, z]; g.d = g.nb; if (tools[op.tool] > 100) op.blade = tools[op.tool] / 2;
+          for (const [z, note] of g.score > 0 && g.score < T - g.z ? [[T - g.score, 'incision · prof. ' + F(g.score)], [g.z, 'sciage incliné · Z ' + F(g.z)]] : [[g.z, 'sciage incliné · Z ' + F(g.z)]]) {
+            const A = tip(g.a, z), B2 = tip(g.b, z), up = [A[0], A[1], T + 10]; back.top = up; go(oi, ax, up, g.nb / 2); moves.push({ op: oi, k: 'line', face: 'top', skip: true, a: up, b: A, r: g.nb / 2, dur: tm(T + 10 - z, DIP), lead: true, note: 'plongée hors du bois' });
+            moves.push({ op: oi, k: 'bevel', face: 'top', a: A, b: B2, h: g.h, tan, w: g.nb * Math.cos(q), dz: g.nb * Math.sin(q), T, r: g.nb / 2, dur: tm(Math.hypot(B2[0] - A[0], B2[1] - A[1])), note }); back(oi, ax, B2, g.nb / 2);
+          }
+          if (g.z < -.01) say('attention', oi, 'Descend ' + F(-g.z) + ' mm au-delà du panneau');
+          if (op.blade) { const need = Math.sqrt(Math.max(0, op.blade ** 2 - (op.blade - (T - g.z) / Math.cos(q)) ** 2)), S0 = job.fin || S, o1 = p => Math.max(S0.x0 - p[0], p[0] - S0.x1, S0.y0 - p[1], p[1] - S0.y1); if (Math.min(o1(g.a), o1(g.b)) < need) say('attention', oi, 'La lame plonge dans le bois : il faut partir au moins ' + F(need) + ' mm hors de la pièce', [...g.a, T]); }
         } else if (g.k === 'slit') {                        // disque horizontal qui entre dans le chant
           const R = g.dia / 2, u = g.dir, at = e => g.p.map((v, i) => v + u[i] * e); g.d = g.dia; back.top = at(-R); go(oi, u, at(-R), R);
           moves.push({ op: oi, k: 'slit', u, a: at(-R), b: at(g.depth - R), p: g.p, R, h: g.w / 2, r: R, dur: tm(g.depth), note: 'rainure Clamex' });
@@ -351,12 +359,13 @@ const top = face === 'top' ? T : 0, ax = [0, 0, face === 'top' ? -1 : 1];
     }
     const use = {}; let blind = false;
     ops.forEach((o, oi) => {
-      if (o.off || !(o.last > o.first)) return; const K = o.cutting, cuts = moves.slice(o.first, o.last).filter(m => m.k === 'line' || m.k === 'slot' || m.k === 'cyl' || m.k === 'slit'); if (!cuts.length) return;
+      if (o.off || !(o.last > o.first)) return; const K = o.cutting, cuts = moves.slice(o.first, o.last).filter(m => m.k === 'line' || m.k === 'slot' || m.k === 'cyl' || m.k === 'slit' || m.k === 'bevel'); if (!cuts.length) return;
       const depth = Math.max(...cuts.map(m => m.k === 'cyl' || m.k === 'slit' ? Math.hypot(...m.b.map((v, i) => v - m.a[i])) : m.face === 'bottom' ? Math.max(m.a[2], m.b[2]) : T - Math.min(m.a[2], m.b[2])));
       o.depth = depth; o.holes = o.geo.filter(g => g.k === 'hole').length;
-      { const g = o.geo[0], P = g.poly; if (g.slot && g.full && P) { const a = [(P[0][0] + P[3][0]) / 2, (P[0][1] + P[3][1]) / 2], b = [(P[1][0] + P[2][0]) / 2, (P[1][1] + P[2][1]) / 2], q = p => p[0] > fin.x0 + 1 && p[0] < fin.x1 - 1 && p[1] > fin.y0 + 1 && p[1] < fin.y1 - 1; if (q(a) || q(b)) say('info', oi, 'Rainure arrêtée dans le panneau, à pleine profondeur jusqu\'au bout : si l\'outil est une lame ronde, elle entame le bois au-delà', [...(q(b) ? b : a), T]); } }
+      { const g = o.geo[0], P = g.poly; if (P && g.slot && g.full && P) { const a = [(P[0][0] + P[3][0]) / 2, (P[0][1] + P[3][1]) / 2], b = [(P[1][0] + P[2][0]) / 2, (P[1][1] + P[2][1]) / 2], q = p => p[0] > fin.x0 + 1 && p[0] < fin.x1 - 1 && p[1] > fin.y0 + 1 && p[1] < fin.y1 - 1; if (q(a) || q(b)) say('info', oi, 'Rainure arrêtée dans le panneau, à pleine profondeur jusqu\'au bout : si l\'outil est une lame ronde, elle entame le bois au-delà', [...(q(b) ? b : a), T]); } }
       if (o.kind !== 'rainure' && cuts[0].k !== 'slit') { if (!K.len) blind = true; else if (depth > K.len + .01) say('erreur', oi, 'COLLISION du porte-outil : il faut descendre de ' + F(depth) + ' mm, l\'outil n\'a que ' + F(K.len) + ' mm utiles', cuts[0].b); else if (depth > K.len - 3) say('attention', oi, 'Le porte-outil passe à ' + F(K.len - depth) + ' mm du panneau', cuts[0].b); }
       const g0 = o.geo[0], td = tools[o.tool]; if (g0 && g0.dia > 0 && td > 0 && o.kind !== 'rainure' && Math.abs(g0.dia - td) > .05) say('erreur', oi, 'Le programme demande Ø' + F(g0.dia) + ', mais l\'outil ' + o.tool + ' fait Ø' + F(td) + ' dans la table');
+      if (o.kind === 'rainure' && tools[o.tool] > 100) o.blade = tools[o.tool] / 2;
       if (o.tool) { const c = o.kind === 'percage' || o.kind === 'chant' ? 'mèche' : o.kind === 'rainure' ? 'lame' : 'fraise', q = use[o.tool]; if (q && q[0] !== c) say('attention', oi, 'L\'outil ' + o.tool + ' sert de ' + c + ' ici et de ' + q[0] + ' à ' + nm(q[1])); else use[o.tool] = [c, oi]; }
       if (K.rpm > 0 && g0 && o.kind !== 'rainure') { const v = Math.PI * (g0.d || g0.dia || 0) * K.rpm / 6e4; if (v > 80) say('attention', oi, 'Vitesse de coupe de ' + Math.round(v) + ' m/s : à comparer avec la limite gravée sur l\'outil'); }
       if (K.feed > 25) say('attention', oi, 'Avance de ' + F(K.feed) + ' m/min : très élevée, à vérifier');
@@ -407,6 +416,11 @@ const top = face === 'top' ? T : 0, ax = [0, 0, face === 'top' ? -1 : 1];
       }
     }
     return out;
+  };
+  /* Surfaces laissées par une lame inclinée : la paroi, puis le bout du trait. f = part exécutée. Points [x, y, z]. */
+  CNC.bevel = function (m, f) {
+    const L = (p, q) => p.map((v, i) => v + (q[i] - v) * f), b = L(m.a, m.b), h = m.h, w0 = p => [p[0] - h[0] * (m.T - p[2]) * m.tan, p[1] - h[1] * (m.T - p[2]) * m.tan, m.T], w1 = p => [p[0] + h[0] * m.w, p[1] + h[1] * m.w, p[2] + m.dz];
+    return [[w0(m.a), w0(b), b, m.a], [m.a, b, w1(b), w1(m.a)]];
   };
   CNC.crosses = (a, b, S) => { for (let k = 0; k <= 40; k++) { const x = a[0] + (b[0] - a[0]) * k / 40, y = a[1] + (b[1] - a[1]) * k / 40; if (x >= S.x0 && x <= S.x1 && y >= S.y0 && y <= S.y1) return true; } return false; };
   CNC.lineAt = text => { const nl = []; for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) nl.push(i); return p => { let a = 0, b = nl.length; while (a < b) { const m = a + b >> 1; if (nl[m] < p) a = m + 1; else b = m; } return a + 1; }; };

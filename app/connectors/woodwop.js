@@ -4,7 +4,7 @@
 (function () {
   'use strict';
   const F = CNC.frame, RAD = Math.PI / 180;
-  const NAMES = { 102: 'Perçage vertical', 103: 'Perçage de chant', 105: 'Fraisage de contour', 109: 'Rainure / sciage', 112: 'Poche', 131: 'Perçage par-dessous', 140: 'Fraisage vectoriel' };
+  const NAMES = { 102: 'Perçage vertical', 103: 'Perçage de chant', 105: 'Fraisage de contour', 109: 'Rainure / sciage', 112: 'Poche', 124: 'Sciage incliné', 131: 'Perçage par-dessous', 140: 'Fraisage vectoriel' };
 
   function blocks(text) {               // découpe en blocs, chacun avec sa ligne et ses paires clé/valeur
     const out = []; let cur = null, sub = null;
@@ -166,7 +166,7 @@
     const flips = [], macros = B.filter(b => b.t === 'macro');
     /* Pièce retournée : on ramène l'usinage dans le repère de la pièce d'origine, retournement par retournement.
        'x' = de gauche à droite (le bord gauche passe à droite), 'y' = d'avant en arrière. */
-    const turned = op => { for (let q = flips.length - 1; q >= 0; q--) turn(op, flips[q]); op.flip = flips.length % 2 === 1; };
+    const turned = op => { if (op.geo.some(g => g.k === 'bevel')) { op.geo = []; op.unsupported = true; note('Sciage incliné après retournement : non simulé', job.ops.indexOf(op), 'erreur'); return; } for (let q = flips.length - 1; q >= 0; q--) turn(op, flips[q]); op.flip = flips.length % 2 === 1; };
     const turn = (op, ax) => op.geo.forEach(g => {
       const X = v => ax === 'x' ? L - v : v, Y = v => ax === 'y' ? Br - v : v, P = p => [X(p[0]), Y(p[1]), T - p[2]]; g.face = g.face === 'bottom' ? 'top' : 'bottom';
       if (g.k === 'hole' || g.k === 'slit') { g.p = P(g.p); g.dir = [ax === 'x' ? -g.dir[0] : g.dir[0], ax === 'y' ? -g.dir[1] : g.dir[1], -g.dir[2]]; } else if (g.k === 'path') { g.pts = g.pts.map(P); g.comp = -g.comp; }
@@ -233,6 +233,16 @@
           const z = o.Z_ !== undefined && o.Z_ !== '' ? ev(o.Z_) : T - ev(o.TI);
           op.geo.push({ k: 'area', z, dia: nb, slot: true, full: /^(MOD)?0$/i.test(o.EM || 'MOD0'), score: ev(o.TV, 0), poly: [[a[0] + n[0] * lo, a[1] + n[1] * lo], [e[0] + n[0] * lo, e[1] + n[1] * lo], [e[0] + n[0] * hi, e[1] + n[1] * hi], [a[0] + n[0] * hi, a[1] + n[1] * hi]] });
           op.way = DIRT[String(o.MN || '').toUpperCase()]; op.info = 'largeur ' + nb + ', prof. ' + Math.round((T - z) * 100) / 100;
+        } else if (b.id === 124) {
+          // Lame inclinée. WI = 90 : lame verticale (axe de l'outil couché). La tête est du côté haut, à droite du sens d'avance.
+          op.kind = 'rainure'; const M = frame(o.KO); if (!F.flat(M) || F.det2(M) < 0) throw new Error('sciage incliné dans un repère incliné ou en miroir');
+          const za = ev(o.ZA, T), a = F.pt(M, [ev(o.XA), ev(o.YA), 0]), e = F.pt(M, [ev(o.XE), ev(o.YE), 0]), l = Math.hypot(e[0] - a[0], e[1] - a[1]), wi = ev(o.WI, 90), nb = ev(o.NB, 0) || 3.2, tilt = Math.abs(wi) > 45 ? 90 - Math.abs(wi) : Math.abs(wi), q = tilt * RAD;
+          if (!(l > 0)) throw new Error('longueur nulle'); if (tilt < 0) throw new Error('tête sous la pièce (WI ' + wi + ')');
+          const u = [(e[0] - a[0]) / l, (e[1] - a[1]) / l], h = [u[1], -u[0]], z = o.Z_ !== undefined && o.Z_ !== '' ? ev(o.Z_) : za - ev(o.TI) * Math.cos(q), rk = String(o.RK || 'NOWRK').toUpperCase(), sd = /^(WRKR|2)$/.test(rk) ? 1 : /^(WRKL|WRK|1)$/.test(rk) ? -1 : 0, sh = (sd - 1) * nb / 2 / Math.cos(q) + (za - T) * Math.tan(q);
+          const W = p => [p[0] + h[0] * sh, p[1] + h[1] * sh];
+          op.geo.push({ k: 'bevel', a: W(a), b: W(e), h, tilt, nb, z, score: ev(o.TV, 0), dia: nb }); op.tilt = tilt;
+          op.info = 'lame inclinée de ' + Math.round(tilt * 100) / 100 + '°, prof. ' + Math.round((T - z) * 100) / 100;
+          if (!job.saw) { job.saw = true; note('Sciage incliné : l\'angle et le côté de la tête dépendent de la machine. Ils sont supposés ici, à contrôler dans woodWOP. La chute au-dessus du trait est montrée déjà partie', oi); }
         } else if (b.id === 112) {
           op.kind = 'poche';
           const M = frame(o.KO); if (!F.flat(M)) throw new Error('poche dans un plan incliné');
@@ -249,7 +259,7 @@
           }
           op.unsupported = true; note('Macro ' + op.macro + ' non simulée : ses usinages n\'apparaissent pas en 3D', oi, 'erreur');
         }
-        for (const g of op.geo) if ((g.pts || g.poly || [[...g.p, g.depth]]).some(p => p.some(v => !isFinite(v)))) throw new Error('une coordonnée manque');
+        for (const g of op.geo) if ((g.pts || g.poly || (g.k === 'bevel' ? [g.a, g.b, [g.z, g.tilt]] : [[...g.p, g.depth]])).some(p => p.some(v => !isFinite(v)))) throw new Error('une coordonnée manque');
         if (flips.length) turned(op);
       } catch (e) { op.geo = []; op.unsupported = true; note(op.name + ' non simulé : ' + e.message, oi, 'erreur'); }
     });
@@ -269,6 +279,7 @@
     102: DRILL, 103: DRILL, 131: DRILL,
     105: { EA: v => 'début du contour : ' + v, EE: v => 'fin du contour : ' + v, ZA: v => 'hauteur Z de l\'outil : ' + v, MDA: v => 'entrée ' + (APP[v.slice(0, 3).toUpperCase()] || v), MDE: v => 'sortie ' + (APP[v.slice(0, 3).toUpperCase()] || v), S_: std('rotation') },
     109: { XA: mm('départ X'), YA: mm('départ Y'), ZA: v => 'surface de référence Z : ' + v, XE: mm('arrivée X'), YE: mm('arrivée Y'), NB: mm('largeur de la rainure'), TV: mm('profondeur de l\'incision avant sciage'), MV: v => 'incision ' + say(v, DIRT), MN: v => 'sciage ' + say(v, DIRT), EM: v => say(v, { MOD0: 'pleine profondeur jusqu\'aux deux bouts', MOD1: 'longueur de coupe limitée aux deux bouts' }), S_: std('rotation') },
+    124: { XA: v => 'départ X : ' + v, YA: v => 'départ Y : ' + v, XE: v => 'arrivée X : ' + v, YE: v => 'arrivée Y : ' + v, ZA: v => 'hauteur Z de cette ligne : ' + v, WI: v => 'angle de la lame (90 = verticale) : ' + v, Z_: v => 'fond de la coupe, en Z : ' + v, NB: v => 'largeur du trait : ' + v, TV: v => 'profondeur de l\'incision : ' + v, MV: v => 'incision ' + say(v, DIRT), MN: v => 'sciage ' + say(v, DIRT), EM: v => say(v, { MOD0: 'pleine profondeur jusqu\'aux deux bouts', MOD1: 'longueur de coupe limitée aux deux bouts' }), S_: std('rotation') },
     112: { XA: mm('centre X'), YA: mm('centre Y'), LA: mm('longueur de la poche'), BR: mm('largeur de la poche'), RD: mm('rayon des angles'), ZT: v => +v ? 'profondeur par passe : ' + v + ' mm' : 'en une seule passe', XY: v => 'recouvrement : ' + v + ' %', WI: v => 'angle : ' + v + '°', S_: std('rotation') },
     139: { IN: v => 'sous-programme appelé : ' + v, XA: mm('position X'), YA: mm('position Y'), VA: v => { const m = v.trim().match(/^(\S+)\s+(.+)$/); return m && (/^werkzeug$/i.test(m[1]) ? 'transmet l\'outil n° ' + m[2] : /^zmass$/i.test(m[1]) ? 'transmet la hauteur Z : ' + m[2] + ' mm' : 'transmet ' + m[1] + ' = ' + m[2]); } }
   }, TITLE = { ...NAMES, 100: 'Pièce', 117: 'Arrêt machine', 101: 'Commentaire', 139: 'Composant (sous-programme)' };

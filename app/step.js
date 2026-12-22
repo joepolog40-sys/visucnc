@@ -1,7 +1,7 @@
 /* VisuCNC — comparaison du programme CNC avec le dessin (STEP).
    1) Lit les faces planes et cylindriques du STEP.  2) Pose la pièce comme sur la machine.
    3) Compare la hauteur de matière point par point, puis les trous un par un.
-   Non comparés : faces inclinées, chanfreins, formes libres et rainures de chant. */
+   Non comparés : formes libres et rainures de chant. */
 (function (root) {
   'use strict';
   const CNC = root.CNC, F = v => (Math.round(v * 100) / 100).toString().replace('.', ','), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], unit = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); };
@@ -47,11 +47,14 @@
   /* ---------- Cartes de matière ---------- */
   const grid = (L, B, T, c) => { const nx = Math.max(1, Math.round(L / c)), ny = Math.max(1, Math.round(B / c)), n = nx * ny; return { nx, ny, cx: L / nx, cy: B / ny, L, B, T, t: new Float32Array(n), b: new Float32Array(n) }; };
   function simulate(build, L, B, T, c) {
-    const G = grid(L, B, T, c), { nx, ny, cx, cy } = G; G.t.fill(T);
+    const G = grid(L, B, T, c), { nx, ny, cx, cy } = G; G.t.fill(T); G.v = new Uint8Array(nx * ny);
     const put = (i, z, under) => { if (under) { if (z > G.b[i]) G.b[i] = z; } else if (z < G.t[i]) G.t[i] = z; };
+    const slope = (P, w) => { const n = cross(P[1].map((v, i) => v - P[0][i]), P[2].map((v, i) => v - P[0][i])); if (Math.abs(n[2]) < 1e-6) return; for (let j = 0; j < ny; j++) { const y = (j + .5) * cy; for (const [x0, x1] of spans([P], y)) for (let i = Math.max(0, Math.ceil(x0 / cx - .5)); i <= Math.min(nx - 1, Math.floor(x1 / cx - .5)); i++) w(j * nx + i, P[0][2] - (n[0] * ((i + .5) * cx - P[0][0]) + n[1] * (y - P[0][1])) / n[2]); } };
     const poly = (P, z, under) => { for (let j = 0; j < ny; j++) for (const [x0, x1] of spans([P], (j + .5) * cy)) for (let i = Math.max(0, Math.ceil(x0 / cx - .5)); i <= Math.min(nx - 1, Math.floor(x1 / cx - .5)); i++) put(j * nx + i, z, under); };
     for (const m of build.moves) {
       const under = m.face === 'bottom';
+      if (m.skip) continue;
+      if (m.k === 'bevel') { for (const P of CNC.bevel(m, 1)) slope(P, (i, z) => { put(i, z, false); G.v[i] = 1; }); continue; }
       if (m.k === 'line') {
         const [ax, ay, az] = m.a, dx = m.b[0] - ax, dy = m.b[1] - ay, dz = m.b[2] - az, q = dx * dx + dy * dy, r = m.r, end = under ? Math.max(az, m.b[2]) : Math.min(az, m.b[2]), j0 = Math.max(0, Math.floor((Math.min(ay, m.b[1]) - r) / cy)), j1 = Math.min(ny - 1, Math.ceil((Math.max(ay, m.b[1]) + r) / cy)), i0 = Math.max(0, Math.floor((Math.min(ax, m.b[0]) - r) / cx)), i1 = Math.min(nx - 1, Math.ceil((Math.max(ax, m.b[0]) + r) / cx));
         for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const x = (i + .5) * cx - ax, y = (j + .5) * cy - ay, t = q > 1e-9 ? Math.max(0, Math.min(1, (x * dx + y * dy) / q)) : 1, u = x - dx * t, v = y - dy * t; if (u * u + v * v <= r * r) put(j * nx + i, q > 1e-9 ? az + dz * t : end, under); }
@@ -62,8 +65,8 @@
   }
   function spans(loops, y) { const X = []; for (const P of loops) for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[j], b = P[i]; if ((a[1] > y) !== (b[1] > y)) X.push(a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0])); } X.sort((p, q) => p - q); const o = []; for (let i = 0; i + 1 < X.length; i += 2) o.push([X[i], X[i + 1]]); return o; }
   function drawn(sol, L, B, T, c) {
-    const G = grid(L, B, T, c), { nx, ny, cx, cy } = G; G.t.fill(-1); G.b.fill(T + 1);
-    for (const f of sol.flat) { const z = Math.max(0, Math.min(T, f.z)); for (let j = 0; j < ny; j++) for (const [x0, x1] of spans(f.loops, (j + .5) * cy)) for (let i = Math.max(0, Math.ceil(x0 / cx - .5)); i <= Math.min(nx - 1, Math.floor(x1 / cx - .5)); i++) { const k = j * nx + i; if (f.up) { if (z > G.t[k]) G.t[k] = z; } else if (z < G.b[k]) G.b[k] = z; } }
+    const G = grid(L, B, T, c), { nx, ny, cx, cy } = G; G.t.fill(-1); G.b.fill(T + 1); G.s = new Uint8Array(nx * ny);
+    for (const f of sol.flat) { const z = Math.max(0, Math.min(T, f.z)); for (let j = 0; j < ny; j++) for (const [x0, x1] of spans(f.loops, (j + .5) * cy)) for (let i = Math.max(0, Math.ceil(x0 / cx - .5)); i <= Math.min(nx - 1, Math.floor(x1 / cx - .5)); i++) { const k = j * nx + i, w = f.s ? Math.max(0, Math.min(T, f.z + f.s[0] * (i + .5) * cx + f.s[1] * (j + .5) * cy)) : z; if (f.up) { if (w > G.t[k]) { G.t[k] = w; G.s[k] = f.s ? 1 : 0; } } else if (w < G.b[k]) G.b[k] = w; } }
     return G;
   }
   /* 0 pareil · 1 il reste de la matière (dessus) · 2 (dessous) · 3 ouverture manquante · 4 trop enlevé */
@@ -78,7 +81,7 @@
   function pose(sol, o) {
     const V = v => o.p.map((k, i) => o.g[i] * v[k]), P = v => o.p.map((k, i) => o.g[i] > 0 ? v[k] - sol.lo[k] : sol.hi[k] - v[k]), T = o.d[2], r = { flat: [], cyl: [], skip: 0 };
     for (const f of sol.faces) {
-      if (f.t === 'plane') { const n = V(f.n).map(v => f.same ? v : -v); if (Math.abs(n[2]) > .9999) { const l = f.loops.map(q => q.map(P)); r.flat.push({ up: n[2] > 0, z: l[0][0][2], loops: l }); } else if (Math.max(Math.abs(n[0]), Math.abs(n[1]), Math.abs(n[2])) < .9999) { if (Math.abs(n[2]) > .001) r.skip++; } }
+      if (f.t === 'plane') { const n = V(f.n).map(v => f.same ? v : -v); if (Math.abs(n[2]) > .9999) { const l = f.loops.map(q => q.map(P)); r.flat.push({ up: n[2] > 0, z: l[0][0][2], loops: l }); } else if (Math.abs(n[2]) > .02) { const l = f.loops.map(q => q.map(P)), p = l[0][0], s = [-n[0] / n[2], -n[1] / n[2]]; r.flat.push({ up: n[2] > 0, z: p[2] - s[0] * p[0] - s[1] * p[1], s, loops: l }); } }
       else if (f.t === 'cyl') { const n = V(f.n), k = [0, 1, 2].findIndex(i => Math.abs(n[i]) > .9999); if (k < 0) { r.skip++; continue; } if (f.same) { if (k < 2) r.skip++; continue; } const c = P(f.o), s = f.loops.flat().map(q => P(q)[k]); let full = 0; const by = {}; f.arcs.forEach(a => { const z = P(a.o)[k].toFixed(2); by[z] = (by[z] || 0) + a.d; }); r.cyl.push({ k, c, R: f.R, a: Math.min(...s), b: Math.max(...s), by }); }
       else r.skip++;
     }
@@ -123,16 +126,23 @@
     // Zones : on ignore un liseré d'une case, puis on regroupe
     const rt = Math.max(0, ...build.moves.filter(m => m.k === 'line' && job.ops[m.op].kind !== 'percage').map(m => m.r)), E = new Uint8Array(n);
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const k = j * nx + i, v = K[k]; if (!v) continue; let ok = true; for (let y = -1; y <= 1 && ok; y++) for (let x = -1; x <= 1; x++) { const a = i + x, b = j + y; if (a >= 0 && b >= 0 && a < nx && b < ny && !K[b * nx + a]) { ok = false; break; } } if (ok) E[k] = v; }
+    // Sciages inclinés : dépassement voulu au fond et bande de déchet entre deux traits, dits une seule fois
+    const saw = job.ops.findIndex(o => !o.off && o.geo.some(g => g.k === 'bevel'));
+    if (saw >= 0) {
+      let deep = 0, web = 0; for (let k = 0; k < n; k++) if (E[k] === 4 && S.v[k] && S.t[k] > S.b[k] && D.t[k] - S.t[k] < 3) { deep = Math.max(deep, D.t[k] - S.t[k]); E[k] = 0; }
+      for (let j = 0; j < ny; j++) { let q = 0; for (let i = 1, a = -1; i < nx; i++) { const k = j * nx + i, v = S.v[k]; if (!v && S.v[k - 1]) a = i; else if (v && !S.v[k - 1] && a > 0) { let low = (i - a) * cx < 15; for (let x = a; x < i && low; x++) if (S.t[j * nx + x] - D.t[j * nx + x] < 5 || D.t[j * nx + x] < 0) low = false; if (low) { q++; for (let x = a - 2; x < i + 2; x++) if (K[j * nx + x] === 1) E[j * nx + x] = 0; } a = -1; } } web = Math.max(web, q); }
+      if (deep > .3) say('info', 'Les coupes inclinées descendent jusqu\'à ' + F(deep) + ' mm sous le fond du dessin', null, null, saw); if (web) say('info', 'Fond des rainures inclinées : la lame laisse une bande de bois entre les deux coupes (' + web + ' rainures)', null, null, saw);
+    }
     const st = []; let zones = 0;
     for (let s = 0; s < n; s++) {
-      const v = E[s]; if (!v) continue; const zt = D.t[s], zb = D.b[s], cells = []; st.push(s); E[s] = 0; let x0 = nx, x1 = 0, y0 = ny, y1 = 0;
-      while (st.length) { const k = st.pop(), i = k % nx, j = (k - i) / nx; cells.push(k); x0 = Math.min(x0, i); x1 = Math.max(x1, i); y0 = Math.min(y0, j); y1 = Math.max(y1, j); for (const [w, ok] of [[k - 1, i > 0], [k + 1, i < nx - 1], [k - nx, j > 0], [k + nx, j < ny - 1]]) if (ok && E[w] === v && Math.abs(D.t[w] - zt) < .05 && Math.abs(D.b[w] - zb) < .05) { E[w] = 0; st.push(w); } }
+      const v = E[s]; if (!v) continue; const zt = D.t[s], zb = D.b[s], ramp = D.s[s], cells = []; st.push(s); E[s] = 0; let x0 = nx, x1 = 0, y0 = ny, y1 = 0;
+      while (st.length) { const k = st.pop(), i = k % nx, j = (k - i) / nx; cells.push(k); x0 = Math.min(x0, i); x1 = Math.max(x1, i); y0 = Math.min(y0, j); y1 = Math.max(y1, j); for (const [w, ok] of [[k - 1, i > 0], [k + 1, i < nx - 1], [k - nx, j > 0], [k + nx, j < ny - 1]]) if (ok && E[w] === v && D.s[w] === ramp && Math.abs(D.t[w] - (ramp ? D.t[k] : zt)) < (ramp ? 4 * c : .05) && Math.abs(D.b[w] - zb) < .05) { E[w] = 0; st.push(w); } }
       const area = cells.length * cx * cy; if (area < Math.max(6, .3 * rt * rt)) continue; if (++zones > 60) break;
       const mid = cells[cells.length >> 1], mx = (mid % nx + .5) * cx, my = (Math.floor(mid / nx) + .5) * cy, bb = [(x0 - 1) * cx, (x1 + 2) * cx, (y0 - 1) * cy, (y1 + 2) * cy].map((w, i) => Math.max(0, Math.min(i < 2 ? L : B, w)));
-      const f = v < 3 && q.flat.find(g => g.up === (v === 1) && Math.abs(g.z - (v === 1 ? zt : zb)) < .05 && spans(g.loops, my).some(([a, b]) => mx >= a && mx <= b)); if (f) { const X = f.loops.flat().map(p => p[0]), Y = f.loops.flat().map(p => p[1]), e = [Math.min(...X), Math.max(...X), Math.min(...Y), Math.max(...Y)]; if (e.every((w, i) => Math.abs(w - bb[i]) < 3 * c + 2)) for (let i = 0; i < 4; i++) bb[i] = e[i]; }
-      const l = bb[1] - bb[0], b = bb[3] - bb[2], w = Math.min(l, b), edge = bb[0] < 1 || bb[2] < 1 || bb[1] > L - 1 || bb[3] > B - 1, where = 'X ' + F(bb[0]) + ' à ' + F(bb[1]) + ', Y ' + F(bb[2]) + ' à ' + F(bb[3]), dep = v === 1 ? S.t[mid] - zt : v === 2 ? zb - S.b[mid] : v === 3 ? S.t[mid] - S.b[mid] : 0;
-      const name = v === 3 ? (edge ? 'une découpe au bord' : 'une ouverture') : edge && Math.max(l, b) > 1.5 * w ? 'une battue ou rainure au bord' : Math.max(l, b) > 6 * w ? 'une rainure' : 'une poche', sh = { k: 'zone', z: v === 2 ? 0 : T, low: v === 2, runs: runs(cells, nx, cx, cy), extra: v === 4 };
-      say('erreur', v === 4 ? 'En trop : le programme enlève de la matière que le dessin garde (' + where + ')' : 'Il manque ' + name + ' : ' + F(l) + ' × ' + F(b) + ' mm' + (v === 3 ? ', traversante' : ', prof. ' + F(dep) + ' mm ' + (v === 1 ? 'sur le dessus' : 'par-dessous')) + ' (' + where + ')', [(bb[0] + bb[1]) / 2, (bb[2] + bb[3]) / 2, v === 2 ? 0 : T], sh);
+      const f = v < 3 && q.flat.find(g => !g.s && g.up === (v === 1) && Math.abs(g.z - (v === 1 ? zt : zb)) < .05 && spans(g.loops, my).some(([a, b]) => mx >= a && mx <= b)); if (f) { const X = f.loops.flat().map(p => p[0]), Y = f.loops.flat().map(p => p[1]), e = [Math.min(...X), Math.max(...X), Math.min(...Y), Math.max(...Y)]; if (e.every((w, i) => Math.abs(w - bb[i]) < 3 * c + 2)) for (let i = 0; i < 4; i++) bb[i] = e[i]; }
+      const l = bb[1] - bb[0], b = bb[3] - bb[2], w = Math.min(l, b), edge = bb[0] < 1 || bb[2] < 1 || bb[1] > L - 1 || bb[3] > B - 1, where = 'X ' + F(bb[0]) + ' à ' + F(bb[1]) + ', Y ' + F(bb[2]) + ' à ' + F(bb[3]), dep = v === 1 ? (ramp ? cells.reduce((m, k) => Math.max(m, S.t[k] - D.t[k]), 0) : S.t[mid] - zt) : v === 2 ? zb - S.b[mid] : v === 3 ? S.t[mid] - S.b[mid] : 0;
+      const name = ramp && v < 3 ? 'une pente' : v === 3 ? (edge ? 'une découpe au bord' : 'une ouverture') : edge && Math.max(l, b) > 1.5 * w ? 'une battue ou rainure au bord' : Math.max(l, b) > 6 * w ? 'une rainure' : 'une poche', sh = { k: 'zone', z: v === 2 ? 0 : T, low: v === 2, runs: runs(cells, nx, cx, cy), extra: v === 4 };
+      say('erreur', v === 4 ? 'En trop : le programme enlève de la matière que le dessin garde (' + where + ')' : 'Il manque ' + name + ' : ' + F(l) + ' × ' + F(b) + ' mm' + (v === 3 ? ', traversante' : (ramp ? ', jusqu\'à ' : ', prof. ') + F(dep) + ' mm ' + (v === 1 ? 'sur le dessus' : 'par-dessous')) + ' (' + where + ')', [(bb[0] + bb[1]) / 2, (bb[2] + bb[3]) / 2, v === 2 ? 0 : T], sh);
     }
     const rank = { erreur: 0, attention: 1, info: 2 }; out.sort((a, b) => rank[a.lvl] - rank[b.lvl]); return { list: out, skip: q.skip, parts: solids.length };
   };

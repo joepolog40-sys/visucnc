@@ -75,7 +75,7 @@
     const lab = { erreur: 'Écart', attention: 'À vérifier', info: 'Info' }, bad = R.list.filter(d => d.lvl === 'erreur').length, warn = R.list.filter(d => d.lvl === 'attention').length;
     return [H, el('p', { text: bad || warn ? [bad ? bad + (bad > 1 ? ' écarts' : ' écart') : '', warn ? warn + ' à vérifier' : ''].filter(Boolean).join(', ') + '. En rouge dans la vue 3D.' : 'Aucun écart trouvé sur les perçages, découpes, poches et rainures comparés.' }),
       ...R.list.map(d => { const b = el('button', { class: 'row chk', 'aria-expanded': 'false', onclick: () => { unfold(b); if (d.op >= 0) return playAt(d.op, d.p); if (V) { stop(); V.rest = true; V.seek(cur.build.total); $('tl').value = 1000; status(); } if (d.p) { pin(d.p); if (V && d.shape && d.shape.k === 'zone') V.look(V.world(d.p), 900); } } }); b.append(el('i'), el('span', {}, el('b', { class: d.lvl, text: lab[d.lvl] }), el('small', { text: d.text }), ...more(d.text, d.op >= 0 ? cur.job.ops[d.op] : null, d.shape))); b.firstChild.style.setProperty('--k', d.lvl === 'erreur' ? 'var(--err)' : d.lvl === 'attention' ? 'var(--warn)' : 'var(--mut)'); return b; }),
-      el('p', { text: 'Non comparés : chanfreins, faces inclinées, formes libres' + (R.skip ? ' (' + R.skip + ' dans ce dessin)' : '') + ' et rainures de chant. Les angles laissés ronds par la fraise sont ignorés.' + (cur.build.unknown.length ? ' Un diamètre d\'outil manque encore, ce qui peut fausser les bords.' : '') }), el('h2', { text: 'Contrôles du programme' })];
+      el('p', { text: 'Non comparés : formes libres' + (R.skip ? ' (' + R.skip + ' dans ce dessin)' : '') + ' et rainures de chant. Les angles laissés ronds par la fraise sont ignorés.' + (cur.build.unknown.length ? ' Un diamètre d\'outil manque encore, ce qui peut fausser les bords.' : '') }), el('h2', { text: 'Contrôles du programme' })];
   }
 
   /* ---------- Onglets ---------- */
@@ -87,10 +87,11 @@
   /* Fiche de l'étape en cours : coupe du panneau à l'échelle et valeurs en clair. */
   const NS = 'http://www.w3.org/2000/svg', sv = (t, a, x) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); if (x !== undefined) e.textContent = x; return e; };
   function section(op) {
-    const T = cur.job.stock.t, W = 132, h = Math.min(56, Math.max(22, T * 2.2)), k = h / T, y0 = 30, g = op.geo[0], d = g.d || g.dia || 6, s = sv('svg', { viewBox: '0 0 ' + W + ' 104', width: W, height: 104, role: 'img', 'aria-label': 'Coupe du panneau' }), col = kindCss(op.kind), dep = op.depth;
+    const T = cur.job.stock.t, W = 132, h = Math.min(56, Math.max(22, T * 2.2)), k = h / T, y0 = 30, g = op.geo[0], d = g.d || g.dia || 6, tilt = g.k === 'bevel', s = sv('svg', { viewBox: '0 0 ' + W + ' 104', width: W, height: 104, role: 'img', 'aria-label': 'Coupe du panneau' }), col = kindCss(op.kind), dep = op.depth;
     s.append(sv('rect', { x: 6, y: y0, width: W - 12, height: h, fill: 'rgb(219,186,140)', stroke: 'rgb(120,90,55)' }));
     if (op.kind === 'chant') s.append(sv('rect', { x: 6, y: y0 + h - (g.p[2] + (g.w || d) / 2) * k, width: Math.min(W - 24, dep * k), height: (g.w || d) * k, fill: col }));
     else { const under = !op.flip && (g.k === 'hole' && g.dir[2] > 0 || g.face === 'bottom'), w = Math.max(5, Math.min(46, (g.k === 'area' && g.pocket ? 46 / k : d) * k)), out = g.k === 'path' && g.comp && op.calib, x = out ? W - 6 - Math.max(4, op.calib[1] * k) : 6 + (W - 12) / 2 - w / 2, hh = Math.min(h + 12, dep * k); s.append(sv('rect', { x, y: under ? y0 + h - hh : y0, width: out ? Math.min(w, 16) : w, height: hh, fill: col, 'fill-opacity': .85 })); }
+    if (tilt) { s.lastChild.remove(); const a = g.tilt * Math.PI / 180, x0 = W / 2 - 16, z = dep * k, x1 = x0 + Math.tan(a) * z, w = Math.max(3, g.nb * k); s.append(sv('polygon', { points: [[x0, y0], [x1, y0 + z], [x1 + w * Math.cos(a), y0 + z - w * Math.sin(a)], [x0 + w / Math.cos(a), y0]].map(q => q.join(',')).join(' '), fill: col })); }
     const tx = (y, t) => s.append(sv('text', { x: W / 2, y, 'text-anchor': 'middle', 'font-size': 12, fill: 'currentColor' }, t)), rest = T - dep;
     tx(20, (op.kind === 'chant' ? 'chant, prof. ' : 'prof. ') + fmt(dep) + ' mm'); tx(y0 + h + 20 > 100 ? 100 : y0 + h + 20, op.kind === 'chant' ? 'à Z ' + fmt(g.p[2]) + ' sur ' + fmt(T) : rest > .01 ? 'reste ' + fmt(rest) + ' sur ' + fmt(T) : rest < -.01 ? 'dépasse de ' + fmt(-rest) + ' dessous' : 'traverse'); return s;
   }
@@ -98,10 +99,10 @@
   function card(i, force) {
     if (i === shown && !force) return; shown = i; const C = $('card'), op = cur && cur.job.ops[i]; C.hidden = !op; if (!op) return; const K = op.cutting, g = op.geo[0], out = [el('h2', { text: (i + 1) + '. ' + op.name })];
     if (g && K && op.depth > 0) {
-      const src = { fichier: 'fichier', table: 'vos outils', 'estimé': 'estimé' }, own = g.dia > 0, tb = tools()[op.tool] > 0, slot = op.kind === 'rainure', q = g.poly, p = g.p || (g.pts ? g.pts[0] : slot ? [(q[0][0] + q[3][0]) / 2, (q[0][1] + q[3][1]) / 2] : [q.reduce((a, v) => a + v[0], 0) / q.length, q.reduce((a, v) => a + v[1], 0) / q.length]), L = [];
+      const src = { fichier: 'fichier', table: 'vos outils', 'estimé': 'estimé' }, own = g.dia > 0, tb = tools()[op.tool] > 0, slot = op.kind === 'rainure', q = g.poly, p = g.p || (g.k === 'bevel' ? g.a : g.pts ? g.pts[0] : slot ? [(q[0][0] + q[3][0]) / 2, (q[0][1] + q[3][1]) / 2] : [q.reduce((a, v) => a + v[0], 0) / q.length, q.reduce((a, v) => a + v[1], 0) / q.length]), L = [];
       const add = (a, b, c, bad) => L.push(el('div', {}, el('dt', { text: a }), el('dd', {}, el('b', { text: b }), c ? el('small', { class: bad ? 'bad' : '', text: c }) : null)));
       if (op.tool) add('Outil', 'n° ' + op.tool); add(slot ? 'Largeur' : 'Diamètre', fmt(g.d || g.dia || 0) + ' mm', g.k === 'slit' ? 'cote Lamello' : own ? 'fichier' : tb ? 'vos outils' : op.limit < 1e3 ? 'supposé, max. ' + fmt(op.limit) : 'provisoire, à saisir', !own && !tb);
-      add('Avance', fmt(K.feed) + ' m/min', src[K.feedSrc]); add('Rotation', K.rpm ? K.rpm + ' tr/min' : op.spin || 'inconnue', K.rpm ? src[K.rpmSrc] : op.spin ? 'fichier' : 'base d\'outils');
+      if (g.k === 'bevel') add('Inclinaison', fmt(g.tilt) + '°', 'depuis la verticale'); add('Avance', fmt(K.feed) + ' m/min', src[K.feedSrc]); add('Rotation', K.rpm ? K.rpm + ' tr/min' : op.spin || 'inconnue', K.rpm ? src[K.rpmSrc] : op.spin ? 'fichier' : 'base d\'outils');
       add('Durée', dur(op.time)); if (op.flip) add('Face', 'l\'autre face'); if (op.calib) add('Enlève', [...new Set(op.calib)].length === 1 ? fmt(op.calib[0]) + ' mm par côté' : op.calib.map(fmt).join(' / ') + ' mm', [...new Set(op.calib)].length === 1 ? '' : 'gauche, droite, devant, derrière'); else add(op.holes > 1 ? op.holes + ' trous dès' : slot ? 'Départ, à l\'axe' : g.k === 'area' ? 'Centre' : 'Départ', 'X ' + fmt(p[0]) + '  Y ' + fmt(p[1]));
       out.push(el('div', { class: 'cg' }, section(op), el('dl', {}, ...L)));
     }

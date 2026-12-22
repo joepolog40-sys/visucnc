@@ -2,7 +2,8 @@
 (function (root) {
   'use strict';
   const CNC = root.CNC;
-  CNC.machines = { Raboud: { 1: 4.5, 2: 3, 1001: 35, 1002: 8, 1003: 2, 1004: 25, 1007: 15, 1009: 10, 1010: 5 } };
+  CNC.machines = { Raboud: { 1: 4.5, 2: 3, 1001: 35, 1002: 8, 1003: 2, 1004: 25, 1007: 15, 1009: 10, 1010: 5, 4100: 250 } };
+  CNC.machineNews = { 'Raboud+4100': ['Raboud', 4100] };      // outils ajoutés après coup aux machines déjà enregistrées
   CNC.defaultMachine = 'Raboud'; CNC.defaultFormat = 'woodwop';
   /* Ajoute une seule fois les machines fournies aux réglages déjà enregistrés, sans écraser ce que l'utilisateur a saisi. */
   CNC.seedMachines = function (mem) {
@@ -18,6 +19,7 @@
       }
       mem.prof = n;
     }
+    for (const k in CNC.machineNews) { const [n, t] = CNC.machineNews[k]; if (mem.seeded.includes(k)) continue; mem.seeded.push(k); if (mem.profiles[n] && mem.profiles[n][t] === undefined) mem.profiles[n][t] = CNC.machines[n][t]; }
     if (!Object.hasOwn(mem.profiles, mem.prof)) mem.prof = Object.keys(mem.profiles)[0]; return mem;
   };
   /* Format choisi dans la liste, sauf si le fichier est clairement d'un autre type. */

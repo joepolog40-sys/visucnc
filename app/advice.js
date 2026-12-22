@@ -27,6 +27,8 @@
     [/^HOMAG a changé/, 'Avec une autre version du sous-programme, le Clamex peut être fraisé au mauvais endroit sans message d\'erreur.', 'Ouvrir le programme dans woodWOP et contrôler la position des 2 premiers Clamex.'],
     [/^Retourner la pièce/, 'La suite s\'usine sur l\'autre face. Retournée dans l\'autre sens, la pièce serait perdue.', 'Repérer le bord avant : il doit rester devant, contre la même butée.'],
     [/Rainure arrêtée/, 'Une lame ronde doit dépasser le bout de la rainure pour atteindre toute la profondeur.', 'Si la fin de la rainure est visible, la finir à la fraise.'],
+    [/^Sciage incliné : l'angle/, 'Selon la machine, la lame peut pencher de l\'autre côté ou se coucher : la tête toucherait la pièce.', 'Regarder la lame en 3D dans woodWOP, puis faire un essai sur une chute avant la vraie pièce.'],
+    [/^La lame plonge/, 'Une lame ronde qui descend dans le bois peut se coincer et rejeter la pièce.', 'Éloigner le départ et l\'arrivée de la pièce.'],
     [/^Vitesse de coupe|^Avance de/, 'Trop vite, l\'outil chauffe, brûle le bois ou casse.', 'Comparer avec les limites gravées sur l\'outil ou données par le fabricant.'],
     [/déplacement rapide G0 dans/, 'La machine se déplacerait à pleine vitesse dans le bois.', 'Ne pas lancer. Corriger la hauteur de dégagement.'],
     [/non simulé|non reproduit|non lu|illisible/, 'Cette partie n\'est pas visible ici : elle n\'est donc pas contrôlée.', 'Vérifier cette étape dans woodWOP.'],

@@ -27,14 +27,14 @@
     vec3 p=vP,N=vN.xyz; float k=vN.w,e=.0004*uT+.002; vec2 px=uS.zw/vec2(textureSize(uTop,0)); float d=max(max(px.x,px.y)*1.8,.06);
     if(out2(p.xy,.02)&&k<2.5) discard;
     if(k<.5){ if(!full(p.xy-N.xy*d*.6,clamp(p.z-N.z*e*2.,e,uT-e))) discard; }
-    else if(k<1.5){ if(p.z<=e&&N.z>0.||p.z>=uT-e&&N.z<0.) discard; if(N.z>0.?(top(p.xy)<p.z-e*3.||bot(p.xy)>p.z):(bot(p.xy)>p.z+e*3.||top(p.xy)<p.z)) discard; }
+    else if(k<1.5){ if(p.z<=e&&N.z>0.||p.z>=uT-e&&N.z<0.) discard; float q=k>1.1?max(px.x,px.y)*2.5/max(N.z,.05):e*3.; if(k>1.1?(top(p.xy)<p.z-q||bot(p.xy)>p.z):N.z>0.?(top(p.xy)<p.z-e*3.||bot(p.xy)>p.z):(bot(p.xy)>p.z+e*3.||top(p.xy)<p.z)) discard; }
     else if(k<2.5){ if(p.z<0.||p.z>uT||!full(p.xy-N.xy*d,p.z)) discard; }
     if(uPick>.5){ float id=vId+1.; o=vec4(mod(id,256.),floor(id/256.),k>.5?1.:0.,255.)/255.; if(k<.5) o.xy=vec2(0.); return; }
     vec3 c; bool face=k<.5&&abs(N.z)>.5;
     if(k<.5){ float g=sin(p.y*.55+sin(p.x*.011+p.y*.03)*3.)*.5+sin(p.y*1.9+sin(p.x*.02)*2.)*.25; c=face?uWood*(1.+.028*g):uCore; }
     else { c=uCore; vec3 kc=texelFetch(uKind,ivec2(int(mod(vId,1024.)),int(vId/1024.)),0).rgb; c=mix(c,kc,uTint*(k>1.5&&k<2.5?.5:.72)); if(abs(vId-uSel)<.5) c=mix(c,uAcc,.8); }
     vec3 W=uR*N; float li=abs(N.z)>.5?mix(.62,.93,W.z*.5+.5):.6+.28*max(0.,dot(W.xy,normalize(vec2(-.5,-.8))));
-    if(k>.5&&k<1.5&&N.z>0.){ float r=max((uT-p.z)*.45,.6); float q=clamp((top(p.xy+vec2(r,0))-p.z)/r,0.,1.)+clamp((top(p.xy-vec2(r,0))-p.z)/r,0.,1.)+clamp((top(p.xy+vec2(0,r))-p.z)/r,0.,1.)+clamp((top(p.xy-vec2(0,r))-p.z)/r,0.,1.); li*=1.-.09*q; }
+    if(k>.5&&k<1.1&&N.z>0.){ float r=max((uT-p.z)*.45,.6); float q=clamp((top(p.xy+vec2(r,0))-p.z)/r,0.,1.)+clamp((top(p.xy-vec2(r,0))-p.z)/r,0.,1.)+clamp((top(p.xy+vec2(0,r))-p.z)/r,0.,1.)+clamp((top(p.xy-vec2(0,r))-p.z)/r,0.,1.); li*=1.-.09*q; }
     if(k>1.5&&k<2.5) li*=.95-.2*clamp((uT-p.z)/uT,0.,1.);
     if(k>2.5){ li=1.; c=abs(vId-uSel)<.5?uAcc*.55:mix(vec3(.10,.075,.055),c*.45,uTint*.6); }
     if(face){ float z=N.z>0.?uT-e*2.:e*2.; vec2 u=vec2(uPx,0.); if(!full(p.xy+u,z)||!full(p.xy-u,z)||!full(p.xy+u.yx,z)||!full(p.xy-u.yx,z)) li*=.55; }
@@ -132,6 +132,8 @@
     }
     tris(o, m, f, N) {                                    // f = fraction exécutée du mouvement
       if (m.k === 'drop') { if (f >= .5) for (const [a, b, c, d] of m.rects) for (const [x, y] of [[a, b], [c, b], [c, d], [a, b], [c, d], [a, d]]) o.push(x, y, -1, m.op); return; }
+      if (m.skip) return;
+      if (m.k === 'bevel') { for (const [a, b, c, d] of CNC.bevel(m, f)) for (const p of [a, b, c, a, c, d]) o.push(p[0], p[1], p[2], m.op); return; }
       const id = m.op, z = m.a[2] + (m.b[2] - m.a[2]) * f;
       if (m.k === 'area' || m.k === 'slot') { const p = this.part(m, f); for (let i = 0; i < p.length; i++) { const q = p[(i + 1) % p.length]; o.push((p[0][0] + p[p.length >> 1][0]) / 2, (p[0][1] + p[p.length >> 1][1]) / 2, z, id, p[i][0], p[i][1], z, id, q[0], q[1], z, id); } return; }
       const a = m.a, b = [a[0] + (m.b[0] - a[0]) * f, a[1] + (m.b[1] - a[1]) * f, z], r = m.r, dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy);
@@ -141,7 +143,11 @@
     }
     solid(o, m, f, N) {                                   // fonds et parois visibles d'un mouvement
       const id = m.op, S = this.job.stock, up = m.face !== 'bottom', nz = up ? 1 : -1, e = up ? S.t : 0, v = (x, y, z, a, b, c, k) => o.push(x, y, z, id, a, b, c, k);
-      if (m.k === 'move' || m.k === 'drop' || m.k === 'flip') return;
+      if (m.k === 'move' || m.k === 'drop' || m.k === 'flip' || m.skip) return;
+      if (m.k === 'bevel') {
+        const Q = CNC.bevel(m, f), h = m.h, l = Math.hypot(m.tan, 1), put = (P, a, b, c, k) => [0, 1, 2, 0, 2, 3].forEach(i => v(P[i][0], P[i][1], P[i][2], a, b, c, k)); put(Q[0], h[0] / l, h[1] / l, m.tan / l, 1.2); put(Q[1], 0, 0, 1, 1);
+        const p = Q[1][3], q = Q[1][2]; put([p, q, [q[0], q[1], S.t], [p[0], p[1], S.t]], -h[0], -h[1], 0, 2); return;
+      }
       if (m.k === 'slit') {                               // rainure de disque : ouverture sur le chant, large comme la corde
         const u = m.u, d = f * Math.hypot(...m.b.map((k, i) => k - m.a[i])), c = Math.sqrt(Math.max(0, 2 * m.R * d - d * d)), n = [-u[1], u[0]], q = m.p.map((k, i) => k - u[i] * .12), P = (s, h) => [q[0] + n[0] * c * s, q[1] + n[1] * c * s, q[2] + m.h * h];
         for (const p of [P(-1, -1), P(1, -1), P(1, 1), P(-1, -1), P(1, 1), P(-1, 1)]) v(p[0], p[1], p[2], -u[0], -u[1], -u[2], 3); return;
@@ -270,8 +276,12 @@
       gl.enable(gl.DEPTH_TEST); gl.useProgram(this.pT.p); gl.uniformMatrix4fv(U.uVP, false, VP); gl.uniformMatrix3fv(U.uR, false, this.last.R3); gl.uniform1f(U.uA, 1); gl.bindVertexArray(this.gT.v);
       const cyl = this.cylinder(gl, U);
       if (op.geo[0] && op.geo[0].k === 'slit') { const h = op.geo[0].w; cyl([p[0], p[1], p[2] - h / 2], [0, 0, 1], q.r, h, C); cyl([p[0], p[1], p[2] + h / 2], [0, 0, 1], 14, 40, dark); return; }   // disque Clamex
+      if (op.geo[0] && op.geo[0].k === 'bevel') {         // lame inclinée : ce qui porte la lame est toujours du côté haut
+        const g = op.geo[0], a = g.tilt * Math.PI / 180, W = [g.h[0] * Math.cos(a), g.h[1] * Math.cos(a), Math.sin(a)], Y = [-g.h[0] * Math.sin(a), -g.h[1] * Math.sin(a), Math.cos(a)], R = op.blade || 125, c = p.map((v, i) => v + Y[i] * R), at = d => c.map((v, i) => v + W[i] * d);
+        cyl(c, W, R, g.nb, C); cyl(at(g.nb), W, 24, 46, C); cyl(at(g.nb + 46), W, 45, 110, dark); return;
+      }
       if (kind === 'rainure') {                           // lame de scie, axe horizontal
-        const n = this.build.moves[op.cut], l = Math.hypot(n.b[0] - n.a[0], n.b[1] - n.a[1]) || 1, W = [-(n.b[1] - n.a[1]) / l, (n.b[0] - n.a[0]) / l, 0], R = 60, c = [p[0] - W[0] * q.r, p[1] - W[1] * q.r, p[2] + up * R];
+        const n = this.build.moves[op.cut], l = Math.hypot(n.b[0] - n.a[0], n.b[1] - n.a[1]) || 1, W = [-(n.b[1] - n.a[1]) / l, (n.b[0] - n.a[0]) / l, 0], R = op.blade || 60, c = [p[0] - W[0] * q.r, p[1] - W[1] * q.r, p[2] + up * R];
         cyl(c, W, R, q.r * 2, C); cyl(c.map((v, i) => v - W[i] * 14), W, 14, q.r * 2 + 28, dark); return;
       }
       const W = q.u ? q.u.map(v => -v) : [0, 0, up], at = d => p.map((v, i) => v + W[i] * d), r = q.r;
