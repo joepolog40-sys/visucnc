@@ -1,0 +1,51 @@
+# VisuCNC
+
+Montre en 3D ce que contient un programme CNC **après** le post-processeur.
+
+## Installer
+
+Dans **Releases**, télécharger `VisuCNC-Installation-….exe` et l'ouvrir. Une seule installation suffit : les versions suivantes arrivent toutes seules.
+
+L'installateur n'est pas signé : Windows SmartScreen affichera un avertissement au premier lancement. Le supprimer demande un certificat de signature de code (payant).
+
+| Format | Connecteur | État |
+|---|---|---|
+| woodWOP `.mpr` (Homag, Weeke) | `app/connectors/woodwop.js` | Principal, à valider sur de vrais fichiers |
+| G-code ISO 3 axes | `app/connectors/gcode.js` | Générique |
+| Biesse `.cix` | `app/connectors/biesse.js` | Expérimental |
+| SCM Maestro `.xcs` | `app/connectors/scm.js` | Expérimental |
+
+**Limite de sécurité :** c'est un contrôle visuel. Il ne vérifie ni les ventouses, ni les butées, ni les collisions de la machine. La simulation du fabricant et l'essai prudent restent nécessaires.
+
+## Publier une mise à jour
+
+1. Modifier les fichiers dans le dépôt.
+2. Onglet **Actions** → **Publier une version** → **Run workflow**, avec un numéro plus grand que le précédent (`1.0.1`).
+
+Les tests tournent d'abord ; s'ils échouent, rien n'est publié. L'application installée cherche une nouvelle version au démarrage puis toutes les 4 heures, la télécharge et l'installe à la fermeture. Pour revenir en arrière, remettre l'ancien code et publier un numéro plus grand.
+
+Le dépôt doit rester **public** : l'application lit ses mises à jour sans mot de passe. Le compte GitHub contrôle ce qui s'installe sur les PC : activer la double authentification.
+
+## Ajouter un connecteur
+
+Créer `app/connectors/marque.js`, l'ajouter dans `app/index.html` et dans `test/test.js`.
+
+```js
+CNC.register({
+  id: 'marque', nom: 'Marque', ext: ['abc'], etat: 'Expérimental',
+  detect: (texte, nom) => /signature du format/.test(texte) ? 1 : 0,
+  parse(texte, options) {
+    const job = CNC.newJob();
+    job.stock = { x0: 0, y0: 0, x1: 600, y1: 400, t: 19 };
+    job.ops.push({ name: 'Perçage', macro: 'BORE', line: 3, end: 3, tool: '', kind: 'percage',
+      geo: [{ k: 'hole', p: [50, 50, 19], dir: [0, 0, -1], depth: 12, dia: 8 }] });
+    return job;
+  }
+});
+```
+
+Repère commun en mm : X longueur, Y largeur, Z = 0 sous le panneau. Géométries : `hole` (perçage dans toute direction), `path` (trajet de fraise, `comp` = 1 à gauche, -1 à droite), `area` (rainure ou poche, fond à `z`). Ce qu'un connecteur ne comprend pas doit être signalé avec `job.notes.push({ lvl: 'erreur', msg, op })`, jamais ignoré.
+
+## Essayer sur son PC
+
+Avec Node.js 22 : `npm install`, `node desktop/build/icone.js`, puis `npm start`. `npm test` lance les tests.
