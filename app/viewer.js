@@ -1,6 +1,7 @@
-/* VisuCNC — visualiseur WebGL2, sans bibliothèque externe.
+/* VisuCNC — visualiseur WebGL2 léger, sans bibliothèque externe.
    1) Chaque mouvement d'outil est dessiné dans deux cartes de hauteur (dessus, dessous) : la matière restante.
-   2) Un lancer de rayons affiche le panneau moins ces cartes, moins les perçages de chant (cylindres exacts). */
+   2) Faces, fonds et parois sont de simples triangles ; la carte sert à cacher ce qu'un autre usinage a enlevé.
+   Aucune boucle dans les programmes graphiques : ils doivent tourner sur les puces graphiques modestes. */
 (function () {
   'use strict';
   const VS_H = `#version 300 es
@@ -9,71 +10,35 @@
   const FS_H = `#version 300 es
   precision highp float; flat in float vId; in float vZ; out vec4 o;
   void main(){ float v=floor(vZ*65535.+.5), i=vId+1.; o=vec4(floor(v/256.),mod(v,256.),floor(i/256.),mod(i,256.))/255.; }`;
-  const VS_Q = `#version 300 es
-  void main(){ vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2); gl_Position=vec4(p*2.-1.,0.,1.); }`;
-  const FS_R = `#version 300 es
-  precision highp float; precision highp sampler2D;
-  uniform sampler2D uTop,uBot,uCyl; uniform int uN,uSteps; uniform mat4 uVP,uIV; uniform vec3 uEye; uniform vec2 uR;
-  uniform vec4 uS; uniform float uT,uCyT; uniform vec4 uClip; uniform float uPick,uSel,uTint; uniform vec3 uWood,uCore,uAcc,uKinds[6]; uniform sampler2D uKind; uniform float uNOps;
-  out vec4 o;
-  vec4 raw(sampler2D s,vec2 p){ return texelFetch(s,clamp(ivec2((p-uS.xy)/uS.zw*vec2(textureSize(s,0))),ivec2(0),textureSize(s,0)-1),0)*255.; }
-  float hh(vec4 t){ return (floor(t.x+.5)*256.+floor(t.y+.5))/65535.; }
-  float idOf(vec4 t){ return floor(t.z+.5)*256.+floor(t.w+.5); }
-  float top(vec2 p){ float h=hh(raw(uTop,p)); return h>.99999?uT+1.:h*uT; }
-  float bot(vec2 p){ float h=hh(raw(uBot,p)); return h>.99999?-1.:(1.-h)*uT; }
-  vec3 ca[8],cu[8]; vec4 ci[8]; int nc=0;      // ci : t0,t1,rayon,id
-  bool gone(vec3 p,float t){
-    if(p.z>top(p.xy)-1e-4*uT||p.z<bot(p.xy)+1e-4*uT) return true;
-    for(int i=0;i<nc;i++) if(t>ci[i].x&&t<ci[i].y) return true; return false; }
+  // Matière : a = x,y,z,usinage ; n = normale, w = 0 face du panneau, 1 fond, 2 paroi, 3 perçage de chant
+  const VS_M = `#version 300 es
+  in vec4 a; in vec4 n; uniform mat4 uVP; out vec3 vP; flat out vec4 vN; flat out float vId;
+  void main(){ vP=a.xyz; vN=n; vId=a.w; gl_Position=uVP*vec4(a.xyz,1.); }`;
+  const FS_M = `#version 300 es
+  precision highp float; precision highp int; precision highp sampler2D;
+  in vec3 vP; flat in vec4 vN; flat in float vId; out vec4 o;
+  uniform sampler2D uTop,uBot,uKind; uniform vec4 uS,uClip; uniform float uT,uPick,uSel,uTint,uPx; uniform vec3 uWood,uCore,uAcc;
+  float rd(sampler2D s,vec2 p){ ivec2 z=textureSize(s,0); vec4 t=texelFetch(s,clamp(ivec2((p-uS.xy)/uS.zw*vec2(z)),ivec2(0),z-1),0)*255.; return (floor(t.x+.5)*256.+floor(t.y+.5))/65535.; }
+  float top(vec2 p){ float h=rd(uTop,p); return h>.99999?uT+1.:h*uT; }
+  float bot(vec2 p){ float h=rd(uBot,p); return h>.99999?-1.:(1.-h)*uT; }
+  bool out2(vec2 p,float m){ return p.x<uClip.x-m||p.y<uClip.y-m||p.x>uClip.z+m||p.y>uClip.w+m; }
+  bool full(vec2 p,float z){ return !(out2(p,0.))&&z<top(p)&&z>bot(p); }
   void main(){
-    vec2 q=gl_FragCoord.xy/uR*2.-1.; vec4 w=uIV*vec4(q,1.,1.); vec3 E=uEye,D=normalize(w.xyz/w.w-E);
-    vec3 lo=vec3(uClip.xy,0.),hi=vec3(uClip.zw,uT),i3=1./D,a=(lo-E)*i3,b=(hi-E)*i3,mn=min(a,b),mx=max(a,b);
-    float t0=max(max(mn.x,mn.y),mn.z),t1=min(min(mx.x,mx.y),mx.z); if(t1<=max(t0,0.)) discard; t0=max(t0,0.);
-    for(int k=0;k<uN&&nc<8;k++){                      // intervalles exacts rayon / cylindre
-      vec4 A=texelFetch(uCyl,ivec2(0,k),0),U=texelFetch(uCyl,ivec2(1,k),0); vec3 u=U.xyz,m=E-A.xyz; float len=U.w,r=A.w;
-      float dd=dot(D,u),md=dot(m,u); vec3 dp=D-u*dd,mp=m-u*md; float qa=dot(dp,dp),qb=dot(mp,dp),qc=dot(mp,mp)-r*r,s0,s1;
-      if(qa<1e-9){ if(qc>0.) continue; s0=-1e9;s1=1e9; } else { float h=qb*qb-qa*qc; if(h<=0.) continue; h=sqrt(h); s0=(-qb-h)/qa; s1=(-qb+h)/qa; }
-      if(abs(dd)<1e-7){ if(md<0.||md>len) continue; } else { float c0=(0.-md)/dd,c1=(len-md)/dd; s0=max(s0,min(c0,c1)); s1=min(s1,max(c0,c1)); }
-      if(s1<=max(s0,t0)||s0>=t1) continue; ca[nc]=A.xyz; cu[nc]=u; ci[nc]=vec4(s0,s1,r,float(k)); nc++; }
-    float e=1e-4*(t1-t0)+1e-4,t=t0+e; vec3 p=E+D*t,N=vec3(0.); float id=0.; bool cut=false;
-    if(!gone(p,t)){ N=t0==mn.x?vec3(-sign(D.x),0,0):t0==mn.y?vec3(0,-sign(D.y),0):vec3(0,0,-sign(D.z)); }
-    else {
-      cut=true; float st=(t1-t0)/float(uSteps),pt=t; bool hit=false;
-      for(int k=0;k<uSteps;k++){ pt=t; t+=st; if(t>=t1) t=t1-e*.5; p=E+D*t; if(!gone(p,t)){ hit=true; break; } if(t>=t1-e) break; }
-      if(!hit) discard;
-      float A=pt,B=t; for(int k=0;k<12;k++){ float m=(A+B)*.5; if(gone(E+D*m,m)) A=m; else B=m; }
-      t=B; p=E+D*t; vec3 pv=E+D*A; float bd=1e9; int bi=-1;
-      for(int i=0;i<nc;i++){ float d=abs(t-ci[i].y); if(d<bd){bd=d;bi=i;} }
-      if(bi>=0&&bd<st*.02+.01){
-        vec3 m=p-ca[bi]; float al=dot(m,cu[bi]); vec3 rd=m-cu[bi]*al; float L=texelFetch(uCyl,ivec2(1,int(ci[bi].w+.5)),0).w;
-        N=(length(rd)<ci[bi].z*.985&&al>L-.05)?-cu[bi]:-normalize(rd); id=texelFetch(uCyl,ivec2(2,int(ci[bi].w+.5)),0).x+1.;
-      } else {
-        vec4 rt=raw(uTop,pv.xy),rb=raw(uBot,pv.xy); bool fromTop=pv.z>hh(rt)*uT-2e-4*uT; id=fromTop?idOf(rt):idOf(rb);
-        vec2 px=uS.zw/vec2(textureSize(uTop,0)); float fl=fromTop?top(p.xy)-p.z:p.z-bot(p.xy);
-        if(abs(fl)<.004*uT+.02){
-          vec2 k=px*2.; float gx=fromTop?top(p.xy+vec2(k.x,0))-top(p.xy-vec2(k.x,0)):bot(p.xy+vec2(k.x,0))-bot(p.xy-vec2(k.x,0));
-          float gy=fromTop?top(p.xy+vec2(0,k.y))-top(p.xy-vec2(0,k.y)):bot(p.xy+vec2(0,k.y))-bot(p.xy-vec2(0,k.y));
-          vec2 g=vec2(gx,gy)/(2.*k); if(length(g)>1.5) g=vec2(0.); N=normalize(vec3(-g,1.)); if(!fromTop) N=-N;
-        } else {
-          vec2 g=vec2(0.); for(int k=0;k<16;k++){ float an=6.2831853*float(k)/16.; vec2 d=vec2(cos(an),sin(an)); for(float m=1.5;m<5.;m+=1.5){ float v=fromTop?top(p.xy+d*px*m):uT-bot(p.xy+d*px*m); g+=d*v; } }
-          N=length(g)>1e-6?vec3(-normalize(g),0.):vec3(-sign(D.x),0,0);
-        } } }
-    if(uPick>.5){ o=vec4(mod(id,256.),floor(id/256.),cut?1.:0.,255.)/255.; return; }
-    if(dot(N,D)>0.) N=-N;
-    vec3 base; bool face=!cut&&abs(N.z)>.5;
-    float gr=sin(p.y*.55+sin(p.x*.011+p.y*.03)*3.)*.5+sin(p.y*1.9+sin(p.x*.02)*2.)*.25;
-    base=face?uWood*(1.+.028*gr):uCore*(1.+.05*fract(sin(dot(floor(p*1.1),vec3(12.9,78.2,37.7)))*43758.5)-.025);
-    if(cut&&id>.5){
-      float kd=texelFetch(uKind,ivec2(int(mod(id-1.,1024.)),int((id-1.)/1024.)),0).x*255.;
-      base=mix(base,uKinds[int(kd+.5)],uTint*(abs(N.z)>.5?.72:.5)); if(abs(id-1.-uSel)<.5) base=mix(base,uAcc,.8); }
-    vec3 L1=normalize(vec3(-.35,-.55,1.)); float di=abs(N.z)>.5?(N.z>0.?.93:.62):.58+.3*max(0.,dot(N,normalize(vec3(L1.xy,.2))));
-    float sh=1.;
-    if(cut&&N.z>.5){ float d=uT-p.z; float r=max(d*.45,.6),oc=0.; for(int k=0;k<8;k++){ float an=.785398*float(k); float h=top(p.xy+vec2(cos(an),sin(an))*r); oc+=clamp((h-p.z)/max(r,.1),0.,1.); } sh=1.-.38*oc/8.; if(top(p.xy-vec2(.35,.55)*d*.9*1.)>p.z+d*.5) sh*=.86; }
-    else if(cut) sh=.9-.22*clamp((uT-p.z)/uT,0.,1.);
-    vec3 c=base*di*sh;
-    if(face){ float z=distance(E,p)*1.1/uR.y; float ed=0.; for(int k=0;k<4;k++){ vec2 d=vec2(k==0?1.:k==1?-1.:0.,k==2?1.:k==3?-1.:0.)*z; if(N.z>0.?top(p.xy+d)<uT*.995:bot(p.xy+d)>uT*.005) ed=1.; } c*=1.-.45*ed; }
-    vec3 dl=min(abs(p-lo),abs(p-hi)); float z2=distance(E,p)*1.2/uR.y; if(!cut&&(dl.x<z2?1:0)+(dl.y<z2?1:0)+(dl.z<z2?1:0)>1) c*=.6;
-    o=vec4(pow(c,vec3(1.)),1.); vec4 cp=uVP*vec4(p,1.); gl_FragDepth=cp.z/cp.w*.5+.5; }`;
+    vec3 p=vP,N=vN.xyz; float k=vN.w,e=.0004*uT+.002; vec2 px=uS.zw/vec2(textureSize(uTop,0)); float d=max(max(px.x,px.y)*1.8,.06);
+    if(out2(p.xy,.02)&&k<2.5) discard;
+    if(k<.5){ if(!full(p.xy-N.xy*d*.6,clamp(p.z-N.z*e*2.,e,uT-e))) discard; }
+    else if(k<1.5){ if(p.z<=e&&N.z>0.||p.z>=uT-e&&N.z<0.) discard; if(N.z>0.?(top(p.xy)<p.z-e*3.||bot(p.xy)>p.z):(bot(p.xy)>p.z+e*3.||top(p.xy)<p.z)) discard; }
+    else if(k<2.5){ if(p.z<0.||p.z>uT||!full(p.xy-N.xy*d,p.z)) discard; }
+    if(uPick>.5){ float id=vId+1.; o=vec4(mod(id,256.),floor(id/256.),k>.5?1.:0.,255.)/255.; if(k<.5) o.xy=vec2(0.); return; }
+    vec3 c; bool face=k<.5&&abs(N.z)>.5;
+    if(k<.5){ float g=sin(p.y*.55+sin(p.x*.011+p.y*.03)*3.)*.5+sin(p.y*1.9+sin(p.x*.02)*2.)*.25; c=face?uWood*(1.+.028*g):uCore; }
+    else { c=uCore; vec3 kc=texelFetch(uKind,ivec2(int(mod(vId,1024.)),int(vId/1024.)),0).rgb; c=mix(c,kc,uTint*(k>1.5&&k<2.5?.5:.72)); if(abs(vId-uSel)<.5) c=mix(c,uAcc,.8); }
+    float li=abs(N.z)>.5?(N.z>0.?.93:.62):.6+.28*max(0.,dot(N.xy,normalize(vec2(-.5,-.8))));
+    if(k>.5&&k<1.5&&N.z>0.){ float r=max((uT-p.z)*.45,.6); float q=clamp((top(p.xy+vec2(r,0))-p.z)/r,0.,1.)+clamp((top(p.xy-vec2(r,0))-p.z)/r,0.,1.)+clamp((top(p.xy+vec2(0,r))-p.z)/r,0.,1.)+clamp((top(p.xy-vec2(0,r))-p.z)/r,0.,1.); li*=1.-.09*q; }
+    if(k>1.5&&k<2.5) li*=.95-.2*clamp((uT-p.z)/uT,0.,1.);
+    if(k>2.5) li=.5;
+    if(face){ float z=N.z>0.?uT-e*2.:e*2.; vec2 u=vec2(uPx,0.); if(!full(p.xy+u,z)||!full(p.xy-u,z)||!full(p.xy+u.yx,z)||!full(p.xy-u.yx,z)) li*=.55; }
+    o=vec4(c*li,1.); }`;
   const VS_L = `#version 300 es
   in vec3 a; in float k; uniform mat4 uVP; uniform float uB; uniform vec3 uE; flat out float vK;
   void main(){ gl_Position=uVP*vec4(a+normalize(uE-a)*uB,1.); vK=k; }`;
@@ -104,11 +69,13 @@
     constructor(canvas, onChange) {
       this.cv = canvas; this.onChange = onChange || (() => { }); const gl = this.gl = canvas.getContext('webgl2', { antialias: true, alpha: true, premultipliedAlpha: false, preserveDrawingBuffer: false });
       if (!gl) throw new Error('WebGL 2 indisponible');
-      this.cam = { yaw: -.55, pitch: .85, dist: 900, c: [0, 0, 0] }; this.sel = -1; this.paths = true; this.tint = 1; this.rawView = true; this.time = 0; this.build = null; this.quality = 260;
+      this.cam = { yaw: -.55, pitch: .85, dist: 900, c: [0, 0, 0] }; this.sel = -1; this.paths = true; this.tint = 1; this.rawView = true; this.time = 0; this.build = null; this.maxMap = 4096;
       this.colors = { wood: [.86, .73, .55], core: [.72, .57, .4], acc: [.05, .36, 1], line: [.1, .1, .12], tool: [.55, .58, .62], kinds: [[.16, .5, .73], [.5, .36, .7], [.93, .55, .14], [.2, .6, .42], [.83, .3, .42], [.5, .5, .5]] };
       this.init(); this.controls();
-      canvas.addEventListener('webglcontextlost', e => e.preventDefault());
-      canvas.addEventListener('webglcontextrestored', () => { this.init(); if (this.job) this.load(this.job, this.build, true); });
+      this.losses = 0;
+      this.onLost = n => { const f = document.getElementById('fail'); f.hidden = !n; f.querySelector('p').textContent = n > 3 ? 'La carte graphique a interrompu l\'affichage 3D plusieurs fois. Redémarrer VisuCNC et mettre à jour le pilote graphique.' : 'La carte graphique a interrompu l\'affichage 3D. Nouvel essai en qualité réduite…'; };
+      canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); this.lost = true; this.losses++; this.onLost(this.losses); });
+      canvas.addEventListener('webglcontextrestored', () => { if (this.losses > 3) return; this.maxMap = Math.max(1024, this.maxMap / 2); this.lost = false; this.init(); if (this.job) this.load(this.job, this.build, true); this.onLost(0); });
       this.ro = new ResizeObserver(() => this.draw()); this.ro.observe(canvas);
     }
     prog(v, f) {
@@ -117,21 +84,22 @@
       const u = {}; for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < n; i++) { const k = gl.getActiveUniform(p, i).name.replace('[0]', ''); u[k] = gl.getUniformLocation(p, k); } return { p, u };
     }
     init() {
-      const gl = this.gl; this.pH = this.prog(VS_H, FS_H); this.pR = this.prog(VS_Q, FS_R); this.pL = this.prog(VS_L, FS_L); this.pT = this.prog(VS_T, FS_T);
-      this.empty = gl.createVertexArray(); this.maps = null;
+      const gl = this.gl; this.pH = this.prog(VS_H, FS_H); this.pM = this.prog(VS_M, FS_M); this.pL = this.prog(VS_L, FS_L); this.pT = this.prog(VS_T, FS_T);
+      this.maps = null;
       const mk = (pr, defs) => { const v = gl.createVertexArray(), b = gl.createBuffer(); gl.bindVertexArray(v); gl.bindBuffer(gl.ARRAY_BUFFER, b); const st = defs.reduce((a, d) => a + d[1], 0) * 4; let o = 0; for (const [n, c] of defs) { const l = gl.getAttribLocation(pr.p, n); if (l >= 0) { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, c, gl.FLOAT, false, st, o); } o += c * 4; } gl.bindVertexArray(null); return { v, b, n: 0 }; };
-      this.gH = mk(this.pH, [['a', 4]]); this.gP = mk(this.pH, [['a', 4]]); this.gL = mk(this.pL, [['a', 3], ['k', 1]]); this.gA = mk(this.pL, [['a', 3], ['k', 1]]); this.gT = mk(this.pT, [['a', 3], ['n', 3]]);
+      this.gH = mk(this.pH, [['a', 4]]); this.gP = mk(this.pH, [['a', 4]]); this.gL = mk(this.pL, [['a', 3], ['k', 1]]); this.gA = mk(this.pL, [['a', 3], ['k', 1]]); const M = [['a', 4], ['n', 4]]; this.gB = mk(this.pM, M); this.gF = mk(this.pM, M); this.gQ = mk(this.pM, M); this.gT = mk(this.pT, [['a', 3], ['n', 3]]);
       const t = [], N = 40, P = (i, z) => [Math.cos(i * 2 * Math.PI / N), Math.sin(i * 2 * Math.PI / N), z];
       for (let i = 0; i < N; i++) { const a = P(i, 0), b = P(i + 1, 0), c = P(i, 1), d = P(i + 1, 1), na = [a[0], a[1], 0], nb = [b[0], b[1], 0]; t.push(...a, ...na, ...b, ...nb, ...c, ...na, ...c, ...na, ...b, ...nb, ...d, ...nb, 0, 0, 1, 0, 0, 1, ...c, 0, 0, 1, ...d, 0, 0, 1, 0, 0, 0, 0, 0, -1, ...b, 0, 0, -1, ...a, 0, 0, -1); }
       this.put(this.gT, t, 6);
-      this.tCyl = gl.createTexture(); this.tKind = gl.createTexture();
+      this.tKind = gl.createTexture();
     }
     put(g, arr, st) { const gl = this.gl; gl.bindBuffer(gl.ARRAY_BUFFER, g.b); gl.bufferData(gl.ARRAY_BUFFER, arr instanceof Float32Array ? arr : new Float32Array(arr), gl.DYNAMIC_DRAW); g.n = arr.length / st; }
 
     /* Charge un job : cartes, trajectoires, perçages de chant. */
     load(job, build, keep) {
+      if (this.lost) { this.job = job; this.build = build; return; }
       const gl = this.gl, S = job.stock; this.job = job; this.build = build; const W = S.x1 - S.x0, H = S.y1 - S.y0;
-      const max = Math.min(4096, gl.getParameter(gl.MAX_TEXTURE_SIZE)), k = Math.min(max / Math.max(W, H), 16), tw = Math.max(16, Math.round(W * k)), th = Math.max(16, Math.round(H * k));
+      const max = Math.min(this.maxMap, gl.getParameter(gl.MAX_TEXTURE_SIZE)), k = Math.min(max / Math.max(W, H), 16), tw = Math.max(16, Math.round(W * k)), th = Math.max(16, Math.round(H * k));
       if (!this.maps || this.maps.w !== tw || this.maps.h !== th) {
         if (this.maps) { this.maps.t.forEach(t => gl.deleteTexture(t)); this.maps.f.forEach(f => gl.deleteFramebuffer(f)); this.maps.d.forEach(d => gl.deleteRenderbuffer(d)); }
         this.maps = { w: tw, h: th, t: [], f: [], d: [] };
@@ -147,12 +115,12 @@
       build.moves.forEach((m, i) => { for (let f = 0; f < 2; f++) this.rng[f].push(v[f].length / 4); if (m.k !== 'cyl') this.tris(v[m.face === 'bottom' ? 1 : 0], m, 1, big ? 14 : 48); });
       for (let f = 0; f < 2; f++) this.rng[f].push(v[f].length / 4);
       const n0 = v[0].length, all = new Float32Array(n0 + v[1].length); all.set(v[0]); all.set(v[1], n0); this.base1 = n0 / 4; this.put(this.gH, all, 4);
+      const w = []; this.wr = []; build.moves.forEach(m => { this.wr.push(w.length / 8); this.solid(w, m, 1, big ? 14 : 48); }); this.wr.push(w.length / 8); this.put(this.gF, w, 8);
       const ln = []; build.moves.forEach(m => { if (m.k === 'area') { const p = m.poly; for (let i = 0; i < p.length; i++) { const q = p[(i + 1) % p.length]; ln.push(p[i][0], p[i][1], m.b[2], m.op, q[0], q[1], m.b[2], m.op); } } else if (!m.lead) ln.push(...m.a, m.op, ...m.b, m.op); });
       this.put(this.gL, ln, 4);
       const l = Math.max(30, Math.min(W, H) * .16), ax = []; for (let i = 0; i < 3; i++) { const e = [S.x0 * 0, 0, 0]; e[i] = l * (i === 2 ? .8 : 1); ax.push(0, 0, 0, i, ...e, i); } this.axLen = l; this.put(this.gA, ax, 4);
-      this.cyl = build.moves.map((m, i) => ({ m, i })).filter(c => c.m.k === 'cyl');
-      const kd = new Uint8Array(1024 * Math.max(1, Math.ceil(job.ops.length / 1024))); job.ops.forEach((o, i) => kd[i] = Math.max(0, KINDS.indexOf(o.kind)));
-      gl.bindTexture(gl.TEXTURE_2D, this.tKind); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1024, kd.length / 1024, 0, gl.RED, gl.UNSIGNED_BYTE, kd); this.nearest();
+      const rows = Math.max(1, Math.ceil(job.ops.length / 1024)), kd = new Uint8Array(4096 * rows); job.ops.forEach((o, i) => { const c = this.colors.kinds[Math.max(0, KINDS.indexOf(o.kind))]; for (let q = 0; q < 3; q++) kd[i * 4 + q] = c[q] * 255; });
+      gl.bindTexture(gl.TEXTURE_2D, this.tKind); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1024, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, kd); this.nearest();
       this.done = 0; this.clear(); this.time = keep ? Math.min(this.time, build.total) : build.total; this.carve(); if (!keep) this.view('iso'); else this.draw();
     }
     nearest() { const gl = this.gl; for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.NEAREST); }
@@ -164,9 +132,30 @@
       for (let i = 0; i < N; i++) { const p = i * 2 * Math.PI / N, q = (i + 1) * 2 * Math.PI / N; o.push(b[0], b[1], z, id, b[0] + R * Math.cos(p), b[1] + R * Math.sin(p), z, id, b[0] + R * Math.cos(q), b[1] + R * Math.sin(q), z, id); }
       if (l > 1e-6) { const nx = -dy / l * r, ny = dx / l * r; o.push(a[0] + nx, a[1] + ny, a[2], id, a[0] - nx, a[1] - ny, a[2], id, b[0] + nx, b[1] + ny, z, id, b[0] + nx, b[1] + ny, z, id, a[0] - nx, a[1] - ny, a[2], id, b[0] - nx, b[1] - ny, z, id); }
     }
+    solid(o, m, f, N) {                                   // fonds et parois visibles d'un mouvement
+      const id = m.op, S = this.job.stock, up = m.face !== 'bottom', nz = up ? 1 : -1, e = up ? S.t : 0, v = (x, y, z, a, b, c, k) => o.push(x, y, z, id, a, b, c, k);
+      if (m.k === 'cyl') {                                // perçage de chant : bouche du trou
+        const u = m.u, q = Math.abs(u[2]) > .9 ? [1, 0, 0] : [0, 0, 1]; let r = [u[1] * q[2] - u[2] * q[1], u[2] * q[0] - u[0] * q[2], u[0] * q[1] - u[1] * q[0]]; const l = Math.hypot(...r); r = r.map(c => c / l);
+        const s = [u[1] * r[2] - u[2] * r[1], u[2] * r[0] - u[0] * r[2], u[0] * r[1] - u[1] * r[0]], c = m.a.map((k, i) => k - u[i] * .12), P = a => c.map((k, i) => k + m.r * (Math.cos(a) * r[i] + Math.sin(a) * s[i]));
+        for (let i = 0; i < 32; i++) for (const p of [c, P(i * Math.PI / 16), P((i + 1) * Math.PI / 16)]) v(p[0], p[1], p[2], -u[0], -u[1], -u[2], 3); return;
+      }
+      const t = []; this.tris(t, m, f, N); for (let i = 0; i < t.length; i += 4) v(t[i], t[i + 1], t[i + 2], 0, 0, nz, 1);
+      const wall = (x1, y1, z1, x2, y2, z2, a, b) => { v(x1, y1, z1, a, b, 0, 2); v(x2, y2, z2, a, b, 0, 2); v(x1, y1, e, a, b, 0, 2); v(x1, y1, e, a, b, 0, 2); v(x2, y2, z2, a, b, 0, 2); v(x2, y2, e, a, b, 0, 2); };
+      const z = m.a[2] + (m.b[2] - m.a[2]) * f;           // normales tournées vers le vide
+      if (m.k === 'area') { const p = m.poly; let ar = 0; p.forEach((c, i) => { const q = p[(i + 1) % p.length]; ar += c[0] * q[1] - q[0] * c[1]; }); const g = ar > 0 ? 1 : -1; p.forEach((c, i) => { const q = p[(i + 1) % p.length], l = Math.hypot(q[0] - c[0], q[1] - c[1]); if (l > 1e-6) wall(c[0], c[1], z, q[0], q[1], z, -g * (q[1] - c[1]) / l, g * (q[0] - c[0]) / l); }); return; }
+      const a = m.a, bx = a[0] + (m.b[0] - a[0]) * f, by = a[1] + (m.b[1] - a[1]) * f, r = m.r, dx = bx - a[0], dy = by - a[1], l = Math.hypot(dx, dy);
+      for (let i = 0; i < N; i++) { const p = i * 2 * Math.PI / N, q = (i + 1) * 2 * Math.PI / N, h = (p + q) / 2; wall(bx + r * Math.cos(p), by + r * Math.sin(p), z, bx + r * Math.cos(q), by + r * Math.sin(q), z, -Math.cos(h), -Math.sin(h)); }
+      if (l > 1e-6) { const nx = -dy / l, ny = dx / l; for (const g of [1, -1]) wall(a[0] + g * nx * r, a[1] + g * ny * r, a[2], bx + g * nx * r, by + g * ny * r, z, -g * nx, -g * ny); }
+    }
+    shell() {                                             // les six faces du panneau
+      const B = this.box(), T = this.job.stock.t, o = [], q = (n, ...c) => [0, 1, 2, 0, 2, 3].forEach(i => o.push(...c[i], -1, ...n, 0)), { x0, y0, x1, y1 } = B;
+      q([0, 0, 1], [x0, y0, T], [x1, y0, T], [x1, y1, T], [x0, y1, T]); q([0, 0, -1], [x0, y0, 0], [x1, y0, 0], [x1, y1, 0], [x0, y1, 0]);
+      q([-1, 0, 0], [x0, y0, 0], [x0, y1, 0], [x0, y1, T], [x0, y0, T]); q([1, 0, 0], [x1, y0, 0], [x1, y1, 0], [x1, y1, T], [x1, y0, T]);
+      q([0, -1, 0], [x0, y0, 0], [x1, y0, 0], [x1, y0, T], [x0, y0, T]); q([0, 1, 0], [x0, y1, 0], [x1, y1, 0], [x1, y1, T], [x0, y1, T]); this.put(this.gB, o, 8);
+    }
     clear() { const gl = this.gl; for (const f of this.maps.f) { gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.clearColor(1, 1, 0, 0); gl.clearDepth(1); gl.disable(gl.SCISSOR_TEST); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); } gl.bindFramebuffer(gl.FRAMEBUFFER, null); }
     index(t) { const M = this.build.moves; let a = 0, b = M.length; while (a < b) { const m = a + b >> 1; if (M[m].t1 <= t + 1e-9) a = m + 1; else b = m; } return a; }
-    seek(t) { this.time = Math.max(0, Math.min(this.build.total, t)); this.carve(); this.draw(); }
+    seek(t) { this.time = Math.max(0, Math.min(this.build.total, t)); if (this.lost) return; this.carve(); this.draw(); }
     carve() {
       const gl = this.gl, S = this.job.stock, M = this.build.moves, n = this.index(this.time);
       if (n < this.done || this.partial !== undefined && this.partial > this.time) { this.clear(); this.done = 0; }
@@ -180,9 +169,7 @@
         if (part[f].length) { this.put(this.gP, part[f], 4); gl.bindVertexArray(this.gP.v); gl.drawArrays(gl.TRIANGLES, 0, this.gP.n); }
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, null); this.done = n;
-      const c = this.cyl.filter(c => c.i < n || c.i === n && tip), d = new Float32Array(Math.max(1, c.length) * 12);
-      c.forEach((q, i) => { const m = q.m, L = Math.hypot(m.b[0] - m.a[0], m.b[1] - m.a[1], m.b[2] - m.a[2]) * (q.i === n ? tip.f : 1), e = 1; d.set([m.a[0] - m.u[0] * e, m.a[1] - m.u[1] * e, m.a[2] - m.u[2] * e, m.r, ...m.u, L + e, m.op, 0, 0, 0], i * 12); });
-      this.nCyl = c.length; gl.bindTexture(gl.TEXTURE_2D, this.tCyl); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 3, Math.max(1, c.length), 0, gl.RGBA, gl.FLOAT, d); this.nearest();
+      const w = []; if (tip) this.solid(w, cur, tip.f, 32); this.put(this.gQ, w, 8);
     }
     box() { return this.rawView || !this.job.fin ? this.job.stock : this.job.fin; }
     view(k) {
@@ -200,17 +187,17 @@
       const S = this.job.stock, sz = Math.hypot(S.x1 - S.x0, S.y1 - S.y0, S.t), L = M4.look(e, c.c, up), P = M4.persp(.6, this.cv.width / this.cv.height, Math.max(c.dist * .04, c.dist - sz * 1.15), c.dist + sz * 1.3); const VP = M4.mul(P, L.m); return { VP, IV: M4.inv(VP), e, L };
     }
     project(p) { const m = this.last.VP, w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15]; return [((m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12]) / w * .5 + .5) * this.cv.clientWidth, (.5 - (m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13]) / w * .5) * this.cv.clientHeight]; }
-    draw() { if (this.raf || !this.job) return; this.raf = requestAnimationFrame(() => { this.raf = 0; this.render(); }); }
+    draw() { if (this.raf || !this.job || this.lost) return; this.raf = requestAnimationFrame(() => { this.raf = 0; this.render(); }); }
     render(pick) {
-      const gl = this.gl, cv = this.cv, dpr = Math.min(devicePixelRatio || 1, 2) * (this.moving && !pick ? .75 : 1), w = Math.max(2, Math.round(cv.clientWidth * dpr)), h = Math.max(2, Math.round(cv.clientHeight * dpr));
+      const gl = this.gl, cv = this.cv, dpr = Math.min(devicePixelRatio || 1, 2), w = Math.max(2, Math.round(cv.clientWidth * dpr)), h = Math.max(2, Math.round(cv.clientHeight * dpr));
       if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
-      const m = this.last = this.matrices(), S = this.job.stock, B = this.box(), C = this.colors, U = this.pR.u;
+      const m = this.last = this.matrices(), S = this.job.stock, B = this.box(), C = this.colors, U = this.pM.u;
       gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LEQUAL); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      gl.useProgram(this.pR.p); [this.maps.t[0], this.maps.t[1], this.tCyl, this.tKind].forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); }); gl.activeTexture(gl.TEXTURE0);
-      gl.uniform1i(U.uTop, 0); gl.uniform1i(U.uBot, 1); gl.uniform1i(U.uCyl, 2); gl.uniform1i(U.uKind, 3); gl.uniform1i(U.uN, this.nCyl); gl.uniform1i(U.uSteps, this.moving ? 120 : this.quality);
-      gl.uniformMatrix4fv(U.uVP, false, m.VP); gl.uniformMatrix4fv(U.uIV, false, m.IV); gl.uniform3fv(U.uEye, m.e); gl.uniform2f(U.uR, w, h); gl.uniform4f(U.uS, S.x0, S.y0, S.x1 - S.x0, S.y1 - S.y0); gl.uniform1f(U.uT, S.t); gl.uniform4f(U.uClip, B.x0, B.y0, B.x1, B.y1);
-      gl.uniform1f(U.uPick, pick ? 1 : 0); gl.uniform1f(U.uSel, this.sel); gl.uniform1f(U.uTint, this.tint); gl.uniform3fv(U.uWood, C.wood); gl.uniform3fv(U.uCore, C.core); gl.uniform3fv(U.uAcc, C.acc); gl.uniform3fv(U.uKinds, C.kinds.flat());
-      gl.bindVertexArray(this.empty); gl.drawArrays(gl.TRIANGLES, 0, 3); if (pick) return;
+      gl.useProgram(this.pM.p); [this.maps.t[0], this.maps.t[1], this.tKind].forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); }); gl.activeTexture(gl.TEXTURE0);
+      gl.uniform1i(U.uTop, 0); gl.uniform1i(U.uBot, 1); gl.uniform1i(U.uKind, 2); gl.uniformMatrix4fv(U.uVP, false, m.VP); gl.uniform4f(U.uS, S.x0, S.y0, S.x1 - S.x0, S.y1 - S.y0); gl.uniform1f(U.uT, S.t); gl.uniform4f(U.uClip, B.x0, B.y0, B.x1, B.y1);
+      gl.uniform1f(U.uPick, pick ? 1 : 0); gl.uniform1f(U.uSel, this.sel); gl.uniform1f(U.uTint, this.tint); gl.uniform1f(U.uPx, this.cam.dist * .619 / h * 1.1); gl.uniform3fv(U.uWood, C.wood); gl.uniform3fv(U.uCore, C.core); gl.uniform3fv(U.uAcc, C.acc);
+      this.shell(); for (const [g, n] of [[this.gB, this.gB.n], [this.gF, this.wr[this.done]], [this.gQ, this.gQ.n]]) if (n) { gl.bindVertexArray(g.v); gl.drawArrays(gl.TRIANGLES, 0, n); }
+      if (pick) return;
       gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.useProgram(this.pL.p); gl.uniformMatrix4fv(this.pL.u.uVP, false, m.VP); gl.uniform3fv(this.pL.u.uE, m.e);
       if (this.paths && this.gL.n) { gl.uniform1f(this.pL.u.uB, .2); gl.uniform1f(this.pL.u.uSel, this.sel); gl.uniform1f(this.pL.u.uAl, .75); gl.uniform3fv(this.pL.u.uC, C.line); gl.uniform3fv(this.pL.u.uC2, C.acc); gl.bindVertexArray(this.gL.v); gl.drawArrays(gl.LINES, 0, this.gL.n); gl.uniform1f(this.pL.u.uAl, .16); gl.depthMask(false); gl.depthFunc(gl.GREATER); gl.drawArrays(gl.LINES, 0, this.gL.n); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); }
       gl.disable(gl.DEPTH_TEST); gl.uniform1f(this.pL.u.uB, 0); gl.uniform1f(this.pL.u.uSel, -1); gl.uniform1f(this.pL.u.uAl, 1); gl.bindVertexArray(this.gA.v); [[.85, .12, .1], [.05, .55, .2], [.05, .3, .9]].forEach((c, i) => { gl.uniform3fv(this.pL.u.uC, c); gl.drawArrays(gl.LINES, i * 2, 2); });
@@ -221,7 +208,7 @@
       gl.bindVertexArray(null); this.onChange(this);
     }
     pick(x, y) {
-      const gl = this.gl; this.moving = false; this.render(true); const r = this.cv.getBoundingClientRect(), k = this.cv.width / r.width, px = new Uint8Array(4); gl.readPixels(Math.round((x - r.left) * k), Math.round(this.cv.height - (y - r.top) * k), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); this.render(); return px[2] ? px[0] + px[1] * 256 - 1 : -1;
+      const gl = this.gl; if (this.lost) return -1; this.render(true); const r = this.cv.getBoundingClientRect(), k = this.cv.width / r.width, px = new Uint8Array(4); gl.readPixels(Math.round((x - r.left) * k), Math.round(this.cv.height - (y - r.top) * k), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); this.render(); return px[2] ? px[0] + px[1] * 256 - 1 : -1;
     }
     controls() {
       const cv = this.cv, P = new Map(); let mv = 0, idle; const c = this.cam;
