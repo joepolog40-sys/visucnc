@@ -200,12 +200,12 @@
             const top = u[2] < 0, zEnd = g.through ? (top ? -1 : T + 1) : end[2];
             const tag = op.geo.length > 1 ? 'trou ' + (op.geo.indexOf(g) + 1) + '/' + op.geo.length : 'perçage'; back.top = g.p; go(oi, u, g.p, d / 2);
             moves.push({ op: oi, k: 'line', face: top ? 'top' : 'bottom', a: [g.p[0], g.p[1], g.p[2]], b: [g.p[0], g.p[1], zEnd], r: d / 2, dur: Math.max(.1, tm(g.depth)), note: tag }); back(oi, u, [g.p[0], g.p[1], zEnd], d / 2);
-            if (!inside(g.p[0], g.p[1], 0)) say('erreur', oi, 'Perçage hors du panneau (X ' + F(g.p[0]) + ', Y ' + F(g.p[1]) + ')');
-            else if (!inside(g.p[0], g.p[1], -d / 2)) say('attention', oi, 'Perçage Ø' + F(d) + ' à cheval sur le bord du panneau');
+            if (!inside(g.p[0], g.p[1], 0)) say('erreur', oi, 'Perçage hors du panneau (X ' + F(g.p[0]) + ', Y ' + F(g.p[1]) + ')', g.p);
+            else if (!inside(g.p[0], g.p[1], -d / 2)) say('attention', oi, 'Perçage Ø' + F(d) + ' à cheval sur le bord du panneau', g.p);
             if (!g.through) {
               const rest = top ? end[2] : T - end[2];
               if (rest < -.01) say('attention', oi, 'Descend ' + F(-rest) + ' mm au-delà du panneau');
-              else if (rest > .01 && rest < 2) say('attention', oi, 'Il ne reste que ' + F(rest) + ' mm sous le perçage');
+              else if (rest > .01 && rest < 2) say('attention', oi, 'Il ne reste que ' + F(rest) + ' mm sous le perçage', g.p);
             }
           } else {
             back.top = g.p; go(oi, u, g.p, d / 2);
@@ -213,9 +213,9 @@
             { const w = g.p.map((v, i) => v - u[i] * SAFE); moves.push({ op: oi, k: 'move', u, a: end, b: w, r: d / 2, dur: .2, lead: true, note: 'dégagement' }); pos = w; }
             if (Math.abs(u[2]) < 1e-4) {
               const lo = g.p[2] - d / 2, hi = T - g.p[2] - d / 2;
-              if (lo < -.01 || hi < -.01) say('erreur', oi, 'Le perçage de chant Ø' + F(d) + ' déborde de l\'épaisseur (Z ' + F(g.p[2]) + ')');
-              else if (Math.min(lo, hi) < 1.5) say('attention', oi, 'Seulement ' + F(Math.min(lo, hi)) + ' mm de matière au-dessus ou au-dessous du perçage de chant');
-              if (!inside(end[0], end[1], .01)) say('attention', oi, 'Le perçage de chant finit hors du panneau : vérifier le sens et la profondeur');
+              if (lo < -.01 || hi < -.01) say('erreur', oi, 'Le perçage de chant Ø' + F(d) + ' déborde de l\'épaisseur (Z ' + F(g.p[2]) + ')', g.p);
+              else if (Math.min(lo, hi) < 1.5) say('attention', oi, 'Seulement ' + F(Math.min(lo, hi)) + ' mm de matière au-dessus ou au-dessous du perçage de chant', g.p);
+              if (!inside(end[0], end[1], .01)) say('attention', oi, 'Le perçage de chant finit hors du panneau : vérifier le sens et la profondeur', end);
             }
           }
         } else if (g.k === 'slit') {                        // disque horizontal qui entre dans le chant
@@ -228,11 +228,11 @@
           let pts = g.pts; g.d = d;
           if (g.comp) {
             const o = CNC.offset(pts, d / 2, g.comp); pts = o.pts;
-            if (g.rin > 0 && d / 2 > g.rin + .02) say('erreur', oi, 'Rayon intérieur de ' + F(g.rin) + ' mm : il faut une fraise de Ø' + F(2 * g.rin) + ' au maximum, l\'outil ' + (op.tool || '') + ' fait Ø' + F(d));
+            if (g.rin > 0 && d / 2 > g.rin + .02) say('erreur', oi, 'Rayon intérieur de ' + F(g.rin) + ' mm : il faut une fraise de Ø' + F(2 * g.rin) + ' au maximum, l\'outil ' + (op.tool || '') + ' fait Ø' + F(d), g.pts[g.rat || 0]);
             else if (o.bad && CNC.offset(g.pts, d / 2 - .05, g.comp).bad) {
               // Prolonge les deux bouts : si tout passe, seul un segment d'extrémité est trop court pour la correction de rayon
               const Q = g.pts, n = Q.length, far = (a, b) => { const l = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1; return [a[0] + (a[0] - b[0]) / l * d, a[1] + (a[1] - b[1]) / l * d, a[2]]; }, len = Math.min(Math.hypot(Q[1][0] - Q[0][0], Q[1][1] - Q[0][1]), Math.hypot(Q[n - 1][0] - Q[n - 2][0], Q[n - 1][1] - Q[n - 2][1]));
-              if (len < d / 2 && !CNC.offset([far(Q[0], Q[1]), ...Q.slice(1, -1), far(Q[n - 1], Q[n - 2])], d / 2 - .05, g.comp).bad) say('attention', oi, 'Segment de ' + F(len) + ' mm plus court que le rayon de la fraise Ø' + F(d) + ' après un angle intérieur. Fraise de Ø' + F(2 * len) + ' au maximum pour être tranquille');
+              if (len < d / 2 && !CNC.offset([far(Q[0], Q[1]), ...Q.slice(1, -1), far(Q[n - 1], Q[n - 2])], d / 2 - .05, g.comp).bad) say('attention', oi, 'Segment de ' + F(len) + ' mm plus court que le rayon de la fraise Ø' + F(d) + ' après un angle intérieur. Fraise de Ø' + F(2 * len) + ' au maximum pour être tranquille', Math.hypot(Q[1][0] - Q[0][0], Q[1][1] - Q[0][1]) === len ? Q[0] : Q[n - 1]);
               else say('erreur', oi, 'Un angle ou un passage intérieur est plus petit que l\'outil Ø' + F(d));
             }
             if (g.lead) {                                  // entrée et sortie par le côté de l'outil, hors de la pièce finie
@@ -258,7 +258,7 @@
           if (g.comp && face === 'top' && pts.every(p => p[2] <= .01)) for (const w of CNC.waste(S, moves, pts, d, g.comp)) moves.push({ op: oi, k: 'drop', face, rects: w, a: pos.slice(), b: pos.slice(), u: ax, r: d / 2, dur: .5, lead: true, note: 'la chute se détache' });
           if (!touch) say('attention', oi, 'Le trajet ne touche pas le panneau');
           if (low >= T - .001) say('info', oi, 'L\'outil reste au-dessus du panneau : aucune matière enlevée');
-          if (low < -.01) say(low < -5 ? 'attention' : 'info', oi, 'Le fraisage descend ' + F(-low) + ' mm sous le panneau (martyr, ventouses ?)');
+          if (low < -.01) say(low < -5 ? 'attention' : 'info', oi, 'Le fraisage descend ' + F(-low) + ' mm sous le panneau (martyr, ventouses ?)', pts.find(q => deep(q[2]) < low + .001));
         } else if (g.k === 'area') {
           const c = [0, 0]; g.poly.forEach(p => { c[0] += p[0] / g.poly.length; c[1] += p[1] / g.poly.length; });
           const face = g.face || 'top';
@@ -362,6 +362,12 @@ const top = face === 'top' ? T : 0, ax = [0, 0, face === 'top' ? -1 : 1];
       if (K.feed > 25) say('attention', oi, 'Avance de ' + F(K.feed) + ' m/min : très élevée, à vérifier');
     });
     if (blind) say('info', -1, 'Longueur utile de certains outils inconnue : la collision du porte-outil n\'est pas contrôlée pour eux. À saisir dans « Outils »');
+  };
+  /* Instant où l'outil passe au plus près d'un point pendant une étape. */
+  CNC.timeAt = function (build, op, p) {
+    let best = op.t0, e = 1e9; if (!p) return best;
+    for (let i = op.first; i < op.last; i++) { const m = build.moves[i]; if (m.lead || m.k === 'drop' || m.k === 'flip') continue; const d = m.b.map((v, q) => v - m.a[q]), l = d[0] * d[0] + d[1] * d[1] + d[2] * d[2], f = l ? Math.max(0, Math.min(1, m.a.reduce((s, v, q) => s + (p[q] - v) * d[q], 0) / l)) : 0, w = Math.hypot(...m.a.map((v, q) => (v + d[q] * f - p[q]) * (q === 2 && Math.abs(d[2]) < .01 ? .2 : 1))); if (w < e - 1e-6) { e = w; best = m.t0 + f * m.dur; } }
+    return best;
   };
   /* Parcours d'une poche : du centre vers le bord, tour par tour, passe par passe. Le recouvrement est plafonné pour ne rien laisser dans les angles. */
   CNC.pocket = function (k, d) {

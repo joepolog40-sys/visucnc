@@ -123,14 +123,8 @@
       if (!c) throw new Error('contour ' + a[0] + ' introuvable');
       const i = c.order.indexOf(Math.round(ev(a[1], 0))), j = c.order.indexOf(Math.round(ev(z[1], c.order[c.order.length - 1])));
       if (i < 0 || j < 0) throw new Error('élément ' + (i < 0 ? EA : EE) + ' introuvable');
-      const pts = [];
-      if (i <= j) { pts.push(c.pts[c.order[i]].slice(-1)[0]); for (let k = i + 1; k <= j; k++) pts.push(...c.pts[c.order[k]]); }
-      else {                                                       // contour repris en boucle
-        pts.push(c.pts[c.order[i]].slice(-1)[0]);
-        for (let k = i + 1; k < c.order.length; k++) pts.push(...c.pts[c.order[k]]);
-        for (let k = 1; k <= j; k++) pts.push(...c.pts[c.order[k]]);
-      }
-      const els = i <= j ? c.order.slice(i + 1, j + 1) : [...c.order.slice(i + 1), ...c.order.slice(1, j + 1)]; return { c, pts, arcs: els.map(k => c.arc[k]).filter(Boolean) };
+      const pts = [c.pts[c.order[i]].slice(-1)[0]], arcs = [], els = i <= j ? c.order.slice(i + 1, j + 1) : [...c.order.slice(i + 1), ...c.order.slice(1, j + 1)];   // contour repris en boucle si la fin est avant le début
+      for (const k of els) { if (c.arc[k]) arcs.push({ ...c.arc[k], at: pts.length - 1 + (c.pts[k].length >> 1) }); pts.push(...c.pts[k]); } return { c, pts, arcs };
     };
 
     function component(b, o, op, oi) {
@@ -222,9 +216,9 @@
           if (!F.flat(M)) throw new Error('contour dans un plan incliné');
           const za = b.id === 140 ? o.ZM : o.ZA, rel = za === undefined || za === '' || String(za)[0] === '@', zv = rel ? ev(String(za || '@0').slice(1), 0) : ev(za);
           const rk = String(o.RK || 'NOWRK').toUpperCase(), s = /^(WRKL|WRK|1)$/.test(rk) ? 1 : /^(WRKR|2)$/.test(rk) ? -1 : 0, det = F.det2(M) < 0 ? -1 : 1;
-          const inn = s ? arcs.filter(a => a.ccw === (s > 0)).map(a => a.r) : [];   // arcs où la fraise passe à l'intérieur
+          const inn = s ? arcs.filter(a => a.ccw === (s > 0)).sort((a, b) => a.r - b.r) : [];   // arcs où la fraise passe à l'intérieur
           const local = pts.map(p => [p[0], p[1], rel ? p[2] + zv : zv]);
-          op.geo.push({ k: 'path', pts: local.map(p => F.pt(M, p)), comp: s * det, rin: inn.length ? Math.min(...inn) : 0, lead: b.id === 105 && s ? { a: String(o.MDA || '').slice(0, 3).toUpperCase(), e: String(o.MDE || '').slice(0, 3).toUpperCase() } : null });
+          op.geo.push({ k: 'path', pts: local.map(p => F.pt(M, p)), comp: s * det, rin: inn.length ? inn[0].r : 0, rat: inn.length ? inn[0].at : 0, lead: b.id === 105 && s ? { a: String(o.MDA || '').slice(0, 3).toUpperCase(), e: String(o.MDE || '').slice(0, 3).toUpperCase() } : null });
           op.info = (s ? 'correction ' + (s > 0 ? 'gauche' : 'droite') : 'sans correction') + ', contour ' + String(o.EA).split(':')[0]; op.extra = [c.line, c.end];
           if (b.id === 140) note('Fraisage vectoriel : simulé avec un outil vertical, l\'inclinaison éventuelle n\'est pas reproduite', oi);
           if (s && det < 0) note('Correction de rayon dans un repère en miroir : vérifier le côté de l\'outil dans woodWOP', oi);
