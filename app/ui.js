@@ -9,7 +9,7 @@
   let comps = {}; try { comps = JSON.parse(localStorage.getItem('visucnc.composants')) || {}; } catch (e) { }
   const saveComps = () => { try { localStorage.setItem('visucnc.composants', JSON.stringify(comps)); } catch (e) { } };
   async function addComps(files) { for (const f of files) if (/\.mpr$/i.test(f.name) && f.size < 2e6) comps[f.name.toLowerCase()] = decode(await f.arrayBuffer()); saveComps(); load(cur.name, cur.text, { keep: true }); }
-  if (!mem.params) mem.params = {}; let demoParams = {};
+  CNC.seedMachines(mem); save(); let demoParams = {};
   const params = () => demoTools ? demoParams : mem.params[mem.prof] || (mem.params[mem.prof] = {}), dur = s => s < 60 ? fmt(Math.round(s * 10) / 10) + ' s' : Math.floor(s / 60) + ' min ' + String(Math.round(s % 60)).padStart(2, '0');
   const tools = () => demoTools || mem.profiles[mem.prof];
   const kindCss = k => { const i = ['percage', 'chant', 'fraisage', 'rainure', 'poche'].indexOf(k), c = V && i >= 0 ? V.colors.kinds[i] : [.5, .5, .5]; return 'rgb(' + c.map(v => Math.round(v * 255)).join(',') + ')'; };
@@ -33,13 +33,12 @@
   }
   function load(name, text, o) {
     o = o || {}; stop(); if (!o.keep) { demoTools = o.tools ? { ...o.tools } : null; demoParams = {}; if (!o.demo) $('demo').value = ''; }
-    const id = $('conn').value, auto = CNC.detect(text, name), sure = auto && auto.detect(text, name) === 1; let conn = id && !o.demo ? CNC.connectors.find(c => c.id === id) : auto;
-    if (sure && conn !== auto) { conn = auto; $('conn').value = ''; }     // format choisi à la main mais contredit par le fichier
+    const id = $('conn').value, conn = o.demo ? CNC.detect(text, name) : CNC.pickFormat(text, name, id); if (conn && (id || o.demo) && conn.id !== id) $('conn').value = conn.id;   // la liste suit le vrai format du fichier
     if (!conn) { fail('Format non reconnu pour « ' + name + ' ». Choisir le format dans la liste en haut. S\'il n\'y figure pas, un connecteur doit être ajouté.'); return; }
     try {
       const opt = o.opt || (o.keep && cur ? cur.opt : {}), job = conn.parse(text, { ...opt, components: { ...comps, ...o.near } }); cur = { name, text, conn, job, opt }; fail('');
       if (job.toolHints) for (const k in job.toolHints) if (!(tools()[k] > 0)) tools()[k] = job.toolHints[k];
-      sel = -1; if (V) V.sel = -1; rebuild(o.keep); if (o.demo) $('conn').value = '';
+      sel = -1; if (V) V.sel = -1; rebuild(o.keep);
     } catch (e) { fail('« ' + name + ' » (' + conn.nom + ') : ' + e.message); }
   }
   function rebuild(keep) {
@@ -161,7 +160,7 @@
   const tog = (id, f) => $(id).addEventListener('click', e => { const on = e.currentTarget.getAttribute('aria-pressed') !== 'true'; e.currentTarget.setAttribute('aria-pressed', on); if (V) { f(on); V.draw(); } });
   tog('oPath', on => V.paths = on); tog('oTint', on => V.tint = on ? 1 : 0); tog('oRaw', on => { V.rawView = on; }); tog('oLow', on => { V.low = on; if (on) { stop(); V.rest = true; V.view('dessous'); } }); tog('oHid', on => { V.hidden = on; }); tog('oFol', on => { pin(null); V.setFollow(on); });
   if (V) V.onPick = i => { select(i, false); };
-  $('conn').append(el('option', { value: '', text: 'Format automatique' }), ...CNC.connectors.map(c => el('option', { value: c.id, text: c.nom + (c.etat === 'Expérimental' ? ' – expérimental' : '') }))); $('conn').addEventListener('change', () => { if (cur && !demoTools) load(cur.name, cur.text, { opt: cur.opt }); });
+  $('conn').append(...[...CNC.connectors].sort((a, b) => (b.id === CNC.defaultFormat) - (a.id === CNC.defaultFormat)).map(c => el('option', { value: c.id, text: c.nom + (c.etat === 'Expérimental' ? ' – expérimental' : '') })), el('option', { value: '', text: 'Format automatique' })); $('conn').value = CNC.defaultFormat; $('conn').addEventListener('change', () => { if (cur && !demoTools) load(cur.name, cur.text, { opt: cur.opt }); });
   $('demo').append(...Object.entries(CNC.samples).map(([k]) => el('option', { value: k, text: 'Exemple ' + CNC.connectors.find(c => c.id === k).nom.split(' ')[0] }))); $('demo').addEventListener('change', e => { const k = e.target.value; if (k) demo(k); });
   function demo(k) { const s = CNC.samples[k]; load(s.name, s.text, { demo: true, tools: s.tools, opt: { stock: s.stock, zero: s.zero } }); $('demo').value = k; }
   const readFile = async f => { if (!f) return; if (f.size > 40e6) return fail('Fichier trop volumineux (plus de 40 Mo).'); loadBytes(f.name, await f.arrayBuffer()); };

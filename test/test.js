@@ -36,4 +36,8 @@ const y=CNC.connectors[0].parse(H+S+P.replace('KO="1"','KO="3"')+'!\n');assert.e
 ok('Clamex sur chant',()=>{const f=(y,a,x)=>CNC.connectors[0].parse('[H\nVERSION="4.0"\n<100 \\WerkStck\\\nLA="1000"\nBR="500"\nDI="40"\n<139 \\Komponente\\\nIN="assemblages\\Clamex\\Lamello_4s_45.mpr"\nMNM="Clamex"\nXA="0"\nYA="0"\nKO="0"\nVA="X 300"\nVA="Y '+y+'"\nVA="A 9.5"\nVA="Angle '+(x||90)+'"\nVA="XY_Angle '+a+'"\nVA="P10 0"\nVA="P14 1"\n!\n');
 for(const [y,a,s] of [[0,0,1],[500,180,-1]]){const j=f(y,a),b=CNC.build(j,{}),m=b.moves.find(q=>q.k==='slit');assert(j.ops[0].assumed);near(m.p[1],y,'bord');near(m.u[1],s,'vers le bois');near(m.b[1],y+s*(14-50.2),'centre du disque');near(m.b[2],9.5,'hauteur');near(j.ops[0].depth,14,'profondeur')}
 assert(f(250,0).ops[0].unsupported);assert(f(0,0,45).ops[0].unsupported)});
+ok('machine Raboud et format par défaut',()=>{require('../app/machines.js');const T={1:4.5,2:3,1001:35,1002:8,1003:2,1004:25,1007:15,1009:10,1010:5};let m=CNC.seedMachines({prof:'Ma CNC',profiles:{'Ma CNC':{}}});assert.equal(m.prof,'Raboud');assert.deepEqual(m.profiles,{Raboud:T});
+m=CNC.seedMachines({prof:'Ma CNC',profiles:{'Ma CNC':{101:16,2:5}},params:{'Ma CNC':{101:{f:8}}}});assert.equal(m.profiles.Raboud[101],16);assert.equal(m.profiles.Raboud[2],3);assert.equal(m.params.Raboud[101].f,8);assert.equal(m.profiles['Ma CNC'][2],5);
+m.profiles.Raboud[2]=3.2;m.prof='Ma CNC';m=CNC.seedMachines(JSON.parse(JSON.stringify(m)));assert.equal(m.profiles.Raboud[2],3.2,'saisie gardée');assert.equal(m.prof,'Ma CNC','choix gardé');
+for(const k in CNC.samples)assert.equal(CNC.pickFormat(CNC.samples[k].text,CNC.samples[k].name,'woodwop').id,k,k)});
 console.log(n+' tests réussis');
