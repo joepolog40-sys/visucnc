@@ -8,19 +8,25 @@
   const FS_H = `#version 300 es
   precision highp float; flat in float vId; in float vZ; out vec4 o;
   void main(){ float v=floor(vZ*65535.+.5), i=vId+1.; o=vec4(floor(v/256.),mod(v,256.),floor(i/256.),mod(i,256.))/255.; }`;
-  // Matière : a = x,y,z,usinage ; n = normale, w = 0 face du panneau, 1 fond, 2 paroi, 3 perçage de chant
+  // Matière : a = x,y,z,usinage ; n = normale, w = 0 face du panneau, 1 fond, 1.2 trait incliné, 2 paroi, 2.1 paroi courbe, 3 perçage de chant
+  // Avec SONDE, écrit le plan, la position et l'usinage de chaque pixel au lieu de la couleur
   const VS_M = `#version 300 es
-  in vec4 a; in vec4 n; uniform mat4 uVP; out vec3 vP; flat out vec4 vN; flat out float vId;
-  void main(){ vP=a.xyz; vN=n; vId=a.w; gl_Position=uVP*vec4(a.xyz,1.); }`;
+  in vec4 a; in vec4 n; uniform mat4 uVP; out vec3 vP; flat out vec4 vN; flat out float vId; flat out float vD;
+  void main(){ vP=a.xyz; vN=n; vId=a.w; vD=dot(n.xyz,a.xyz); gl_Position=uVP*vec4(a.xyz,1.); }`;
   const FS_M = `#version 300 es
   precision highp float; precision highp int; precision highp sampler2D;
-  in vec3 vP; flat in vec4 vN; flat in float vId; out vec4 o;
-  uniform sampler2D uTop,uBot,uKind; uniform vec4 uS,uClip; uniform float uT,uPick,uSel,uTint,uPx; uniform mat3 uR; uniform vec3 uWood,uCore,uAcc;
+  in vec3 vP; flat in vec4 vN; flat in float vId; flat in float vD;
+#ifdef SONDE
+  layout(location=0) out vec4 o; layout(location=1) out vec4 o2; layout(location=2) out vec4 o3;
+#else
+  out vec4 o;
+#endif
+  uniform sampler2D uTop,uBot,uKind; uniform vec4 uS,uClip; uniform float uT,uSel,uTint,uPx; uniform mat3 uR; uniform vec3 uWood,uCore,uAcc;
   float rd(sampler2D s,vec2 p){ ivec2 z=textureSize(s,0); vec4 t=texelFetch(s,clamp(ivec2((p-uS.xy)/uS.zw*vec2(z)),ivec2(0),z-1),0)*255.; return (floor(t.x+.5)*256.+floor(t.y+.5))/65535.; }
   float top(vec2 p){ float h=rd(uTop,p); return h>.99999?uT+1.:h*uT; }
   float bot(vec2 p){ float h=rd(uBot,p); return h>.99999?-1.:(1.-h)*uT; }
   bool out2(vec2 p,float m){ return p.x<uClip.x-m||p.y<uClip.y-m||p.x>uClip.z+m||p.y>uClip.w+m; }
-  uniform int uN; uniform vec4 uK[NP3];
+  uniform int uN; uniform vec4 uK[NCUT*3];
   bool cut(vec3 p){ for(int i=0;i<uN;i++){ vec4 a=uK[i*3],b=uK[i*3+1],c=uK[i*3+2]; vec2 v=p.xy-a.xy; float s=dot(v,a.zw),g=uT-p.z; if(s<b.x*g||s>b.y+b.z*g) continue; float l=dot(v,vec2(-a.w,a.z)); if(l<0.||l>b.w) continue; if(p.z>c.x+c.y*(s-c.z)) return true; } return false; }
   bool full(vec2 p,float z){ return !(out2(p,0.))&&z<top(p)&&z>bot(p); }
   void main(){
@@ -30,7 +36,9 @@
     else if(k>1.1&&k<1.5){ vec3 q=p-N*.03; if(q.z<0.||p.z>uT||!full(q.xy,q.z)||cut(q)) discard; }
     else if(k<1.5){ if(p.z<=e&&N.z>0.||p.z>=uT-e&&N.z<0.) discard; if(N.z>0.?(top(p.xy)<p.z-e*3.||bot(p.xy)>p.z):(bot(p.xy)>p.z+e*3.||top(p.xy)<p.z)) discard; if(uN>0&&cut(p-N*.03)) discard; }
     else if(k<2.5){ if(p.z<0.||p.z>uT||!full(p.xy-N.xy*d,p.z)||uN>0&&cut(p-N*.03)) discard; }
-    if(uPick>.5){ float id=vId+1.; o=vec4(mod(id,256.),floor(id/256.),k>.5?1.:0.,255.)/255.; if(k<.5) o.xy=vec2(0.); return; }
+#ifdef SONDE
+    o=vec4(N,vD); o2=vec4(p,k); o3=vec4(vId,1.,0.,0.); return;
+#endif
     vec3 c; bool face=k<.5&&abs(N.z)>.5;
     if(k<.5){ float g=sin(p.y*.55+sin(p.x*.011+p.y*.03)*3.)*.5+sin(p.y*1.9+sin(p.x*.02)*2.)*.25; c=face?uWood*(1.+.028*g):uCore; }
     else { c=uCore; vec3 kc=texelFetch(uKind,ivec2(int(mod(vId,1024.)),int(vId/1024.)),0).rgb; c=mix(c,kc,uTint*(k>1.5&&k<2.5?.5:.72)); if(abs(vId-uSel)<.5) c=mix(c,uAcc,.8); }

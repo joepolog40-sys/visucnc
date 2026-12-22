@@ -44,7 +44,7 @@ CNC.register({
 });
 ```
 
-Repère commun en mm : X longueur, Y largeur, Z = 0 sous le panneau. Géométries : `hole` (perçage dans toute direction), `path` (trajet de fraise, `comp` = 1 à gauche, -1 à droite), `area` (rainure ou poche, fond à `z`). Ce qu'un connecteur ne comprend pas doit être signalé avec `job.notes.push({ lvl: 'erreur', msg, op })`, jamais ignoré.
+Repère commun en mm : X longueur, Y largeur, Z = 0 sous le panneau. Géométries : `hole` (perçage dans toute direction), `slit` (disque dans le chant), `bevel` (lame inclinée), `path` (trajet de fraise, `comp` = 1 à gauche, -1 à droite), `area` (rainure ou poche, fond à `z`). Ce qu'un connecteur ne comprend pas doit être signalé avec `job.notes.push({ lvl: 'erreur', msg, op })`, jamais ignoré.
 
 ## Essayer sur son PC
 
@@ -54,4 +54,22 @@ Avec Node.js 22 : `npm install`, `node desktop/build/icone.js`, puis `npm start`
 
 « Comparer au dessin (STEP) » montre en rouge ce qui manque dans le programme CNC : trous, ouvertures, poches, rainures et battues. Un fichier `.stp` du même nom que le programme, dans le même dossier, est comparé automatiquement. Tout se passe sur l'ordinateur, rien n'est envoyé.
 
-Non comparés : chanfreins, faces inclinées, formes libres et rainures de chant.
+Non comparés : formes libres et rainures de chant.
+
+## Mesurer
+
+Bouton **Mesurer** ou touche `M`. « 2 points » s'accroche aux angles, aux arêtes et aux centres de trous, et donne la distance et les écarts X, Y, Z. « 2 plans » donne la distance entre deux faces parallèles, sinon l'angle. `Échap` efface, puis quitte. Les cotes sont calculées sur les plans exacts du programme ; celles qui dépendent d'un diamètre d'outil supposé sont signalées.
+
+## Organisation du code
+
+| Fichier | Rôle |
+|---|---|
+| `app/core.js` | Connecteurs, formules, géométrie, repères |
+| `app/simulation.js` | Du programme aux mouvements d'outil |
+| `app/controls.js`, `app/advice.js` | Contrôles, et explication de chacun |
+| `app/step.js` | Lecture et comparaison du dessin STEP |
+| `app/viewer.js`, `app/shaders.js` | Vue 3D |
+| `app/measure.js` | Mesure et accrochage |
+| `app/panels.js`, `app/ui.js`, `app/dom.js`, `app/style.css` | Interface |
+| `app/machines.js` | Tables d'outils fournies |
+| `desktop/` | Fenêtre Windows et mise à jour |

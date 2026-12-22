@@ -36,7 +36,9 @@ function components(file, buf) {
           const f = path.join(d, q);
           if (!near[n.toLowerCase()] && fs.statSync(f).size < 2e6)
             near[n.toLowerCase()] = new Uint8Array(fs.readFileSync(f));
-        } catch (e) {}
+        } catch (_) {
+          // absent de ce dossier : on essaie le suivant
+        }
       }
     }
   }
@@ -142,7 +144,9 @@ const log = e => {
       path.join(app.getPath('userData'), 'erreurs.log'),
       new Date().toISOString() + ' ' + ((e && e.stack) || e) + '\n'
     );
-  } catch (x) {}
+  } catch (_) {
+    // journal impossible à écrire : sans conséquence
+  }
 };
 
 /* ---------- Fenêtre ---------- */
@@ -152,7 +156,7 @@ function create() {
     height: 860,
     minWidth: 720,
     minHeight: 520,
-    backgroundColor: '#d5dbe0',
+    backgroundColor: '#e3e6e8',
     show: false,
     title: 'VisuCNC',
     webPreferences: {
@@ -207,12 +211,15 @@ app.whenReady().then(() => {
     if (!f.startsWith(ROOT + path.sep)) return new Response('', { status: 403 });
     try {
       const type =
-        { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8' }[path.extname(f)] ||
-        'application/octet-stream';
+        {
+          '.html': 'text/html; charset=utf-8',
+          '.js': 'text/javascript; charset=utf-8',
+          '.css': 'text/css; charset=utf-8'
+        }[path.extname(f)] || 'application/octet-stream';
       return new Response(await fs.promises.readFile(f), {
         headers: { 'content-type': type, 'content-security-policy': CSP }
       });
-    } catch (e) {
+    } catch (_) {
       return new Response('', { status: 404 });
     }
   });

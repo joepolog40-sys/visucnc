@@ -127,15 +127,15 @@
       this.colors = {
         wood: [0.86, 0.73, 0.55],
         core: [0.72, 0.57, 0.4],
-        acc: [0.05, 0.36, 1],
+        acc: [0.12, 0.37, 0.6],
         line: [0.1, 0.1, 0.12],
         tool: [0.55, 0.58, 0.62],
         kinds: [
-          [0.16, 0.5, 0.73],
-          [0.5, 0.36, 0.7],
-          [0.93, 0.55, 0.14],
-          [0.2, 0.6, 0.42],
-          [0.83, 0.3, 0.42],
+          [0.27, 0.49, 0.65],
+          [0.5, 0.42, 0.66],
+          [0.8, 0.55, 0.25],
+          [0.31, 0.56, 0.43],
+          [0.71, 0.33, 0.37],
           [0.5, 0.5, 0.5]
         ]
       };
@@ -193,7 +193,8 @@
       const gl = this.gl;
       this.pH = this.prog(VS_H, FS_H);
       this.nCut = Math.max(16, Math.min(200, Math.floor((gl.getParameter(gl.MAX_FRAGMENT_UNIFORM_VECTORS) - 40) / 3)));
-      this.pM = this.prog(VS_M, FS_M.replace('NP3', String(this.nCut * 3)));
+      this.pM = this.prog(VS_M, FS_M.replace('NCUT', String(this.nCut)));
+      this.pQ = null; // sonde, compilée à la première utilisation
       this.pL = this.prog(VS_L, FS_L);
       this.pT = this.prog(VS_T, FS_T);
       this.maps = null;
@@ -358,7 +359,7 @@
       const big = build.moves.length > 4000,
         v = [[], []];
       this.rng = [[], []];
-      build.moves.forEach((m, i) => {
+      build.moves.forEach(m => {
         for (let f = 0; f < 2; f++) this.rng[f].push(v[f].length / 4);
         if (!NOMAP.has(m.k)) this.tris(v[m.face === 'bottom' ? 1 : 0], m, 1, big ? 14 : 48);
       });
@@ -369,6 +370,18 @@
       all.set(v[1], n0);
       this.base1 = n0 / 4;
       this.put(this.gH, all, 4);
+      // Petits segments qui tournent peu : morceaux d'un arc, donc paroi courbe
+      build.moves.forEach((m, i) => {
+        const q = build.moves[i - 1];
+        if (m.k !== 'line' || m.lead || !q || q.lead || q.k !== 'line' || q.op !== m.op) return;
+        const [ax, ay, bx, by] = [q.b[0] - q.a[0], q.b[1] - q.a[1], m.b[0] - m.a[0], m.b[1] - m.a[1]];
+        const la = Math.hypot(ax, ay);
+        const lb = Math.hypot(bx, by);
+        const turn = Math.abs(Math.atan2(ax * by - ay * bx, ax * bx + ay * by));
+        if (turn < 0.004 || turn > 0.19) return;
+        if (la < 30) q.round = true;
+        if (lb < 30) m.round = true;
+      });
       const w = [];
       this.wr = [];
       build.moves.forEach(m => {
@@ -376,7 +389,9 @@
         this.solid(w, m, 1, big ? 14 : 48);
       });
       this.wr.push(w.length / 8);
-      this.put(this.gF, w, 8);
+      this.solids = new Float32Array(w);
+      this.wallList = null;
+      this.put(this.gF, this.solids, 8);
       const ln = [];
       build.moves.forEach(m => {
         if (m.k === 'area' || m.k === 'slot') {
@@ -603,13 +618,13 @@
       const t = [];
       this.tris(t, m, f, N);
       for (let i = 0; i < t.length; i += 4) v(t[i], t[i + 1], t[i + 2], 0, 0, nz, 1);
-      const wall = (x1, y1, z1, x2, y2, z2, a, b) => {
-        v(x1, y1, z1, a, b, 0, 2);
-        v(x2, y2, z2, a, b, 0, 2);
-        v(x1, y1, e, a, b, 0, 2);
-        v(x1, y1, e, a, b, 0, 2);
-        v(x2, y2, z2, a, b, 0, 2);
-        v(x2, y2, e, a, b, 0, 2);
+      const wall = (x1, y1, z1, x2, y2, z2, a, b, round) => {
+        v(x1, y1, z1, a, b, 0, round ? 2.1 : 2);
+        v(x2, y2, z2, a, b, 0, round ? 2.1 : 2);
+        v(x1, y1, e, a, b, 0, round ? 2.1 : 2);
+        v(x1, y1, e, a, b, 0, round ? 2.1 : 2);
+        v(x2, y2, z2, a, b, 0, round ? 2.1 : 2);
+        v(x2, y2, e, a, b, 0, round ? 2.1 : 2);
       };
       const z = m.a[2] + (m.b[2] - m.a[2]) * f; // normales tournées vers le vide
       if (m.k === 'area' || m.k === 'slot') {
@@ -646,14 +661,25 @@
           by + r * Math.sin(q),
           z,
           -Math.cos(h),
-          -Math.sin(h)
+          -Math.sin(h),
+          true
         );
       }
       if (l > 1e-6) {
         const nx = -dy / l,
           ny = dx / l;
         for (const g of [1, -1])
-          wall(a[0] + g * nx * r, a[1] + g * ny * r, a[2], bx + g * nx * r, by + g * ny * r, z, -g * nx, -g * ny);
+          wall(
+            a[0] + g * nx * r,
+            a[1] + g * ny * r,
+            a[2],
+            bx + g * nx * r,
+            by + g * ny * r,
+            z,
+            -g * nx,
+            -g * ny,
+            m.round
+          );
       }
     }
     floor(o, c, id) {
@@ -936,9 +962,9 @@
         this.render();
       });
     }
-    render(pick) {
-      const gl = this.gl;
-      const cv = this.cv;
+    render() {
+      const gl = this.gl,
+        cv = this.cv;
       const dpr = Math.min(devicePixelRatio || 1, 2);
       const w = Math.max(2, Math.round(cv.clientWidth * dpr));
       const h = Math.max(2, Math.round(cv.clientHeight * dpr));
@@ -953,58 +979,12 @@
           this.cam.c = [w[0], w[1], this.job.stock.t / 2];
         }
       }
-      const m = (this.last = this.matrices()),
-        S = this.job.stock,
-        B = this.box(),
-        C = this.colors,
-        U = this.pM.u;
+      const m = (this.last = this.matrices());
+      const C = this.colors;
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, w, h);
       gl.clearColor(0, 0, 0, 0);
-      gl.clearDepth(1);
-      gl.enable(gl.DEPTH_TEST);
-      gl.depthMask(true);
-      gl.depthFunc(gl.LEQUAL);
-      gl.disable(gl.BLEND);
-      gl.disable(gl.CULL_FACE);
-      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      gl.useProgram(this.pM.p);
-      [this.maps.t[0], this.maps.t[1], this.tKind].forEach((t, i) => {
-        gl.activeTexture(gl.TEXTURE0 + i);
-        gl.bindTexture(gl.TEXTURE_2D, t);
-      });
-      gl.activeTexture(gl.TEXTURE0);
-      gl.uniform1i(U.uTop, 0);
-      gl.uniform1i(U.uBot, 1);
-      gl.uniform1i(U.uKind, 2);
-      gl.uniformMatrix4fv(U.uVP, false, m.VP);
-      gl.uniformMatrix3fv(U.uR, false, m.R3);
-      gl.uniform4f(U.uS, S.x0, S.y0, S.x1 - S.x0, S.y1 - S.y0);
-      gl.uniform1f(U.uT, S.t);
-      gl.uniform4f(U.uClip, B.x0, B.y0, B.x1, B.y1);
-      gl.uniform1f(U.uPick, pick ? 1 : 0);
-      gl.uniform1f(U.uSel, this.sel);
-      gl.uniform1f(U.uTint, this.tint);
-      gl.uniform1f(U.uPx, ((this.cam.dist * 0.619) / h) * 1.1);
-      gl.uniform3fv(U.uWood, C.wood);
-      gl.uniform3fv(U.uCore, C.core);
-      gl.uniform3fv(U.uAcc, C.acc);
-      {
-        const K = this.cuts();
-        gl.uniform1i(U.uN, K.length / 12);
-        if (K.length) gl.uniform4fv(U.uK, K);
-      }
-      this.shell();
-      for (const [g, n] of [
-        [this.gB, this.gB.n],
-        [this.gF, this.wr[this.done]],
-        [this.gQ, this.gQ.n]
-      ])
-        if (n) {
-          gl.bindVertexArray(g.v);
-          gl.drawArrays(gl.TRIANGLES, 0, n);
-        }
-      if (pick) return;
+      this.drawWood(this.pM);
       gl.enable(gl.BLEND);
       gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       gl.useProgram(this.pL.p);
@@ -1056,6 +1036,55 @@
         this.drawTool(gl, m.VP);
       gl.bindVertexArray(null);
       this.onChange(this);
+    }
+    /* Dessine le bois avec le programme donné : l'image, ou la sonde. */
+    drawWood(pr) {
+      const gl = this.gl;
+      const { VP, R3 } = this.last;
+      const S = this.job.stock;
+      const B = this.box();
+      const C = this.colors;
+      const U = pr.u;
+      gl.clearDepth(1);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthMask(true);
+      gl.depthFunc(gl.LEQUAL);
+      gl.disable(gl.BLEND);
+      gl.disable(gl.CULL_FACE);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.useProgram(pr.p);
+      [this.maps.t[0], this.maps.t[1], this.tKind].forEach((t, i) => {
+        gl.activeTexture(gl.TEXTURE0 + i);
+        gl.bindTexture(gl.TEXTURE_2D, t);
+      });
+      gl.activeTexture(gl.TEXTURE0);
+      gl.uniform1i(U.uTop, 0);
+      gl.uniform1i(U.uBot, 1);
+      gl.uniform1i(U.uKind, 2);
+      gl.uniformMatrix4fv(U.uVP, false, VP);
+      gl.uniformMatrix3fv(U.uR, false, R3);
+      gl.uniform4f(U.uS, S.x0, S.y0, S.x1 - S.x0, S.y1 - S.y0);
+      gl.uniform1f(U.uT, S.t);
+      gl.uniform4f(U.uClip, B.x0, B.y0, B.x1, B.y1);
+      gl.uniform1f(U.uSel, this.sel);
+      gl.uniform1f(U.uTint, this.tint);
+      gl.uniform1f(U.uPx, ((this.cam.dist * 0.619) / this.cv.height) * 1.1);
+      gl.uniform3fv(U.uWood, C.wood);
+      gl.uniform3fv(U.uCore, C.core);
+      gl.uniform3fv(U.uAcc, C.acc);
+      const K = this.cuts();
+      gl.uniform1i(U.uN, K.length / 12);
+      if (K.length) gl.uniform4fv(U.uK, K);
+      this.shell();
+      for (const [g, n] of [
+        [this.gB, this.gB.n],
+        [this.gF, this.wr[this.done]],
+        [this.gQ, this.gQ.n]
+      ])
+        if (n) {
+          gl.bindVertexArray(g.v);
+          gl.drawArrays(gl.TRIANGLES, 0, n);
+        }
     }
     cylinder(gl, U) {
       return (o, W, r, len, col) => {
@@ -1237,39 +1266,204 @@
         cyl(at(L), W, Math.max(18, r + 6), 26, dark);
       }
     }
-    pick(x, y) {
+    /* Sonde : plan, position et usinage exacts de chaque pixel autour du curseur, dans le repère de la pièce. */
+    probe(x, y) {
       const gl = this.gl;
-      if (this.lost) return -1;
-      this.render(true);
-      const r = this.cv.getBoundingClientRect(),
-        k = this.cv.width / r.width,
-        px = new Uint8Array(4);
-      gl.readPixels(
-        Math.round((x - r.left) * k),
-        Math.round(this.cv.height - (y - r.top) * k),
-        1,
-        1,
-        gl.RGBA,
-        gl.UNSIGNED_BYTE,
-        px
-      );
-      this.render();
-      return px[2] ? px[0] + px[1] * 256 - 1 : -1;
+      const N = 33;
+      if (this.lost || !this.job || !this.last) return [];
+      if (!this.pQ) {
+        if (!gl.getExtension('EXT_color_buffer_float')) return [];
+        this.pQ = this.prog(VS_M, FS_M.replace('NCUT', String(this.nCut)).replace('\n', '\n#define SONDE\n'));
+        this.fQ = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.fQ);
+        for (let i = 0; i < 3; i++) {
+          const t = gl.createTexture();
+          gl.bindTexture(gl.TEXTURE_2D, t);
+          gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, N, N);
+          this.nearest();
+          gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, t, 0);
+        }
+        const d = gl.createRenderbuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, d);
+        gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, N, N);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, d);
+        gl.drawBuffers([0, 1, 2].map(i => gl.COLOR_ATTACHMENT0 + i));
+      }
+      const r = this.cv.getBoundingClientRect();
+      const k = this.cv.width / r.width;
+      const cx = Math.floor((x - r.left) * k);
+      const cy = Math.floor(this.cv.height - (y - r.top) * k);
+      const h = N >> 1;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.fQ);
+      gl.viewport(h - cx, h - cy, this.cv.width, this.cv.height);
+      gl.clearColor(0, 0, 0, 0);
+      this.drawWood(this.pQ);
+      const [A, B, C] = [0, 1, 2].map(i => {
+        const a = new Float32Array(N * N * 4);
+        gl.readBuffer(gl.COLOR_ATTACHMENT0 + i);
+        gl.readPixels(0, 0, N, N, gl.RGBA, gl.FLOAT, a);
+        return a;
+      });
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindVertexArray(null);
+      const out = [];
+      for (let i = 0; i < N * N; i++) {
+        const q = i * 4;
+        if (!C[q + 1]) continue;
+        out.push({
+          n: [A[q], A[q + 1], A[q + 2]],
+          d: A[q + 3],
+          p: [B[q], B[q + 1], B[q + 2]],
+          kind: B[q + 3],
+          op: Math.round(C[q]),
+          px: Math.hypot((i % N) - h, Math.floor(i / N) - h) / k
+        });
+      }
+      return out.sort((a, b) => a.px - b.px);
+    }
+    /* Direction du regard sous le curseur, dans le repère de la pièce. */
+    ray(x, y) {
+      const r = this.cv.getBoundingClientRect();
+      const I = M4.inv(this.last.VP);
+      const a = ((x - r.left) / r.width) * 2 - 1;
+      const b = 1 - ((y - r.top) / r.height) * 2;
+      const at = z => {
+        const q = [0, 1, 2, 3].map(i => I[i] * a + I[4 + i] * b + I[8 + i] * z + I[12 + i]);
+        return q.slice(0, 3).map(v => v / q[3]);
+      };
+      const f = at(1).map((v, i) => v - this.last.e[i]);
+      const l = Math.hypot(...f);
+      return f.map(v => v / l);
+    }
+    /* Usinage sous le curseur, ou -1. */
+    pick(x, y) {
+      const h = this.probe(x, y)[0];
+      return h && h.px < 1 ? h.op : -1;
+    }
+    /* Parois verticales laissées par les usinages déjà faits, et chants du panneau : [x1, y1, x2, y2, bas, haut, nx, ny, courbe, usinage]. */
+    walls() {
+      if (!this.wallList) {
+        const w = this.solids;
+        const L = (this.wallList = []);
+        for (let i = 0, m = 0; i < w.length; i += 48) {
+          while (this.wr[m + 1] * 8 <= i) m++;
+          const k = w[i + 7];
+          if (k < 1.5 || k > 2.5) {
+            i -= 24; // fonds : un triangle à la fois
+            continue;
+          }
+          const z = [w[i + 2], w[i + 10], w[i + 18]];
+          L.push({
+            a: [w[i], w[i + 1]],
+            b: [w[i + 8], w[i + 9]],
+            lo: Math.min(...z),
+            hi: Math.max(...z),
+            n: [w[i + 4], w[i + 5], 0],
+            curved: k > 2.05,
+            op: w[i + 3],
+            move: m
+          });
+        }
+      }
+      if (!this.wallList.clean) {
+        // Bout rond d'un trajet : seule la part que le trajet suivant ne recouvre pas existe vraiment
+        const M = this.build.moves;
+        const way = m => [m.b[0] - m.a[0], m.b[1] - m.a[1]];
+        this.wallList = this.wallList.filter(w => {
+          const m = M[w.move];
+          const q = M[w.move + 1];
+          if (!w.curved || m.k !== 'line' || !q || q.k !== 'line' || q.op !== m.op || q.skip) return true;
+          const u = way(m);
+          const v = way(q);
+          if (Math.hypot(...v) < 1e-6) return true;
+          const front = -(w.n[0] * u[0] + w.n[1] * u[1]);
+          const back = -(w.n[0] * v[0] + w.n[1] * v[1]);
+          if (Math.hypot(...u) < 1e-6) return back <= 0;
+          return Math.abs(front) < 1e-4 * Math.hypot(...u) || (front > 0 && back < 0);
+        });
+        this.wallList.clean = true;
+      }
+      const { x0, y0, x1, y1 } = this.box();
+      const side = (a, b, n) => ({ a, b, lo: 0, hi: this.job.stock.t, n, curved: false, op: -1, move: -1 });
+      return [
+        side([x0, y0], [x0, y1], [-1, 0, 0]),
+        side([x1, y0], [x1, y1], [1, 0, 0]),
+        side([x0, y0], [x1, y0], [0, -1, 0]),
+        side([x0, y1], [x1, y1], [0, 1, 0]),
+        ...this.wallList.filter(w => w.move < this.done),
+        ...this.slants()
+      ];
+    }
+    /* Les deux parois de chaque trait incliné, repérées par leur ligne du dessus. */
+    slants() {
+      const L = [];
+      for (const m of this.build.moves.slice(0, this.done)) {
+        if (m.k !== 'bevel') continue;
+        const c = CNC.kerf(m, 1);
+        const l = Math.hypot(1, m.tan);
+        const n = [m.h[0] / l, m.h[1] / l, m.tan / l];
+        for (const [s, g] of [
+          [0, 1],
+          [c.s1, -1]
+        ]) {
+          const a = [c.o[0] + c.h[0] * s, c.o[1] + c.h[1] * s];
+          const b = [a[0] - c.h[1] * c.l, a[1] + c.h[0] * c.l];
+          L.push({ a, b, lo: c.z, hi: this.job.stock.t, n: n.map(v => v * g), curved: false, op: m.op });
+        }
+      }
+      return L;
+    }
+    /* Matière restante autour d'un point : renvoie une fonction (point) -> vrai s'il y a du bois. */
+    matter(c, R) {
+      const gl = this.gl;
+      const S = this.job.stock;
+      const B = this.box();
+      const { w, h } = this.maps;
+      const kx = w / (S.x1 - S.x0);
+      const ky = h / (S.y1 - S.y0);
+      const lim = (v, m) => Math.max(0, Math.min(m - 1, Math.floor(v)));
+      const i0 = lim((c[0] - R - S.x0) * kx, w);
+      const i1 = lim((c[0] + R - S.x0) * kx, w);
+      const j0 = lim((c[1] - R - S.y0) * ky, h);
+      const j1 = lim((c[1] + R - S.y0) * ky, h);
+      const nx = i1 - i0 + 1;
+      const ny = j1 - j0 + 1;
+      const maps = this.maps.f.map(f => {
+        const a = new Uint8Array(nx * ny * 4);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+        gl.readPixels(i0, j0, nx, ny, gl.RGBA, gl.UNSIGNED_BYTE, a);
+        return a;
+      });
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      const K = this.cuts();
+      const deep = (a, i) => (a[i] * 256 + a[i + 1]) / 65535;
+      const cell = 1 / Math.min(kx, ky);
+      const wood = p => {
+        if (p[0] < B.x0 || p[0] > B.x1 || p[1] < B.y0 || p[1] > B.y1 || p[2] < 0 || p[2] > S.t) return false;
+        const i = Math.max(i0, Math.min(i1, Math.floor((p[0] - S.x0) * kx))) - i0;
+        const j = Math.max(j0, Math.min(j1, Math.floor((p[1] - S.y0) * ky))) - j0;
+        const q = (j * nx + i) * 4;
+        const t = deep(maps[0], q);
+        const b = deep(maps[1], q);
+        if ((t < 0.99999 && p[2] >= t * S.t) || (b < 0.99999 && p[2] <= (1 - b) * S.t)) return false;
+        for (let i = 0; i < K.length; i += 12) {
+          const x = p[0] - K[i];
+          const y = p[1] - K[i + 1];
+          const s = x * K[i + 2] + y * K[i + 3];
+          const l = -x * K[i + 3] + y * K[i + 2];
+          const g = S.t - p[2];
+          if (s < K[i + 4] * g || s > K[i + 5] + K[i + 6] * g || l < 0 || l > K[i + 7]) continue;
+          if (p[2] > K[i + 8] + K[i + 9] * (s - K[i + 10])) return false;
+        }
+        return true;
+      };
+      return { wood, cell };
     }
     controls() {
       const cv = this.cv,
         P = new Map();
-      let mv = 0,
-        idle;
+      let mv = 0;
       const c = this.cam;
-      const busy = () => {
-        this.moving = true;
-        clearTimeout(idle);
-        idle = setTimeout(() => {
-          this.moving = false;
-          this.draw();
-        }, 180);
-      };
       const pan = (dx, dy) => {
         const L = this.last.L,
           k = (c.dist * 0.619) / cv.clientHeight;
@@ -1286,7 +1480,11 @@
       });
       cv.addEventListener('pointermove', e => {
         const o = P.get(e.pointerId);
-        if (!o || !this.job) return;
+        if (!this.job) return;
+        if (!o) {
+          if (this.onHover) this.onHover(e.clientX, e.clientY);
+          return;
+        }
         const dx = e.clientX - o[0],
           dy = e.clientY - o[1];
         mv += Math.abs(dx) + Math.abs(dy);
@@ -1302,12 +1500,11 @@
           c.pitch = Math.max(-1.5707, Math.min(1.5707, c.pitch + dy * 0.006));
         }
         P.set(e.pointerId, [e.clientX, e.clientY]);
-        busy();
         this.draw();
       });
       const end = e => {
-        if (P.delete(e.pointerId) && mv < 5 && e.type === 'pointerup' && e.button === 0 && this.job && this.onPick)
-          this.onPick(this.pick(e.clientX, e.clientY));
+        if (P.delete(e.pointerId) && mv < 5 && e.type === 'pointerup' && e.button === 0 && this.job && this.onTap)
+          this.onTap(e.clientX, e.clientY);
       };
       cv.addEventListener('pointerup', end);
       cv.addEventListener('pointercancel', end);
@@ -1317,7 +1514,6 @@
           e.preventDefault();
           if (!this.job) return;
           zoom(Math.exp(Math.max(-60, Math.min(60, e.deltaY * (e.deltaMode ? 30 : 1))) * 0.0025));
-          busy();
           this.draw();
         },
         { passive: false }

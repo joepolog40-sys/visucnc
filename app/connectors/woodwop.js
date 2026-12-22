@@ -22,7 +22,7 @@
     let cur = null,
       sub = null;
     text.split(/\r\n|\r|\n/).forEach((raw, i) => {
-      const s = raw.trim().replace(/^<([0-9]+)$/, (t, k) => '<' + k + ' ' + String.fromCharCode(92)),
+      const s = raw.trim().replace(/^<([0-9]+)$/, (_, k) => '<' + k + ' ' + String.fromCharCode(92)),
         n = i + 1;
       let m; // PointLine écrit parfois <109 sans nom de macro
       if (!s) return;
@@ -434,7 +434,7 @@
               '), car il manque « ' +
               file +
               ' ». Hauteur Z ' +
-              va.A +
+              String(va.A).replace('.', ',') +
               " supposée depuis le dessous. Le profil en T n'est pas dessiné",
             oi
           );
@@ -543,7 +543,7 @@
           if (t === undefined || t === '') return '';
           try {
             return String(ev(t));
-          } catch (e) {
+          } catch (_) {
             return String(t);
           }
         };
@@ -553,7 +553,7 @@
           const n = v => {
             try {
               return ev(v, 0) || 0;
-            } catch (e) {
+            } catch (_) {
               return 0;
             }
           };
@@ -845,7 +845,7 @@
   };
   const DICT = {
     head: {
-      VERSION: v => 'version du format',
+      VERSION: () => 'version du format',
       INCH: v => (+v ? 'dimensions en pouces' : 'dimensions en mm'),
       _BSX: mm('longueur finie'),
       _BSY: mm('largeur finie'),

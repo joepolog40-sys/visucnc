@@ -762,4 +762,28 @@ ok('sciage incliné : coin tenu, libre, chute de bord', () => {
   b = g(3, 60);
   assert.equal(b.moves.filter(m => m.wedge).length, 0, 'bois plein entre les deux');
 });
+require('../app/dom.js');
+require('../app/measure.js');
+ok('mesure : plans, arêtes, angles et distances', () => {
+  const { corner, edge, plane, between } = CNC.measureMath;
+  const top = plane([0, 0, 1], [0, 0, 19]);
+  const left = plane([-1, 0, 0], [12.5, 0, 0]);
+  const front = plane([0, -1, 0], [0, 7.25, 0]);
+  corner(top, left, front).forEach((v, i) => near(v, [12.5, 7.25, 19][i], 'angle'));
+  assert.equal(corner(top, plane([0, 0, -1], [0, 0, 0]), left), null, 'plans parallèles : pas de point commun');
+  const e = edge(top, left, [3, 44, 10]);
+  e.p.forEach((v, i) => near(v, [12.5, 44, 19][i], "point de l'arête"));
+  near(Math.abs(e.dir[1]), 1, "direction de l'arête");
+  const d = between.points({ p: [0, 0, 19] }, { p: [300, 400, 19] });
+  near(d.value, 500, 'distance');
+  near(d.delta[1], 400, 'écart Y');
+  const h = between.planes({ p: [10, 10, 19], n: [0, 0, 1] }, { p: [80, 50, 7], n: [0, 0, 1] });
+  assert.equal(h.kind, 'planes');
+  near(h.value, 12, 'profondeur entre deux plans');
+  near(h.foot[2], 7, 'pied de la cote');
+  const q = (25.51 * Math.PI) / 180;
+  const g = between.planes({ p: [0, 0, 0], n: [Math.cos(q), 0, Math.sin(q)] }, { p: [0, 0, 19], n: [0, 0, 1] });
+  near(g.value, 64.49, 'angle entre plans');
+  near(g.square, 25.51, "écart à l'équerre");
+});
 console.log(n + ' tests réussis');

@@ -141,8 +141,8 @@
     job.zero = zero;
     if (job.needStock)
       note('Le G-code ne contient pas les dimensions du panneau : elles sont estimées. À saisir dans « Outils »');
-    let op = null,
-      S = job.stock;
+    let op = null;
+    const S = job.stock;
     const up = q => [q[0], q[1], (isFinite(q[2]) ? q[2] : 1e3) + dz];
     const inS = q => q[0] > S.x0 && q[0] < S.x1 && q[1] > S.y0 && q[1] < S.y1;
     const high = isFinite(p[2]);
@@ -171,11 +171,7 @@
         const z = Math.min(pts[0][2], pts[1][2]);
         if (z < T - 0.01 && (inS(pts[0]) || inS(pts[1])) && (flat || pts[1][2] < pts[0][2]))
           note(
-            'Ligne ' +
-              s.n +
-              ' : déplacement rapide G0 dans la hauteur du panneau (Z ' +
-              Math.round((z - dz) * 100) / 100 +
-              ')',
+            'Ligne ' + s.n + ' : déplacement rapide G0 dans la hauteur du panneau (Z ' + CNC.fr(z - dz) + ')',
             undefined,
             'erreur'
           );
