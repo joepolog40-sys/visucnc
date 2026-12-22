@@ -6,6 +6,7 @@
   const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   const add = (a, b, k) => a.map((v, i) => v + b[i] * k);
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  const gap = (a, b) => a.map((v, i) => Math.abs(b[i] - v));
   const unit = a => {
     const l = Math.hypot(...a);
     return a.map(v => v / l);
@@ -33,14 +34,15 @@
   }
   const between = {
     points(a, b) {
-      return { kind: 'points', value: dist(a.p, b.p), delta: [0, 1, 2].map(i => Math.abs(b.p[i] - a.p[i])) };
+      return { kind: 'points', value: dist(a.p, b.p), delta: gap(a.p, b.p) };
     },
     planes(a, b) {
       const c = Math.min(1, Math.abs(dot(a.n, b.n)));
       const angle = (Math.acos(c) * 180) / Math.PI;
       if (angle > 0.05) return { kind: 'angle', value: angle, square: 90 - angle };
       const h = dot(a.n, b.p) - dot(a.n, a.p);
-      return { kind: 'planes', value: Math.abs(h), foot: add(a.p, a.n, h) };
+      const foot = add(a.p, a.n, h);
+      return { kind: 'planes', value: Math.abs(h), foot, delta: gap(a.p, foot) };
     }
   };
 
@@ -345,6 +347,19 @@
       );
       return g;
     }
+    /* Écarts X, Y, Z en marches d'escalier entre les deux points. Inutile si la mesure suit déjà un axe. */
+    legs(a, b, delta) {
+      if (delta.filter(v => v > 0.005).length < 2) return [];
+      const L = [];
+      let p = a;
+      delta.forEach((v, i) => {
+        const q = p.slice();
+        q[i] = b[i];
+        if (v > 0.005) L.push({ from: this.at(p), to: this.at(q), axis: 'XYZ'[i], value: v });
+        p = q;
+      });
+      return L;
+    }
     text(r) {
       return CNC.fr(r.value) + (r.kind === 'angle' ? '°' : ' mm');
     }
@@ -363,7 +378,27 @@
             o.push(sv('line', { x1: q[0], y1: q[1], x2: e[0], y2: e[1], class: 'ext' }));
           }
           this.picks.forEach(k => o.push(this.mark(k, 'pick')));
-          o.push(this.tag((p[0] + q[0]) / 2, (p[1] + q[1]) / 2, this.text(this.result), 'value'));
+          const legs = this.result.delta ? this.legs(a.p, end, this.result.delta) : [];
+          const tags = [{ x: (p[0] + q[0]) / 2, y: (p[1] + q[1]) / 2, text: this.text(this.result), cls: 'value' }];
+          for (const { from, to, axis, value } of legs) {
+            o.unshift(sv('line', { x1: from[0], y1: from[1], x2: to[0], y2: to[1], class: 'leg ' + axis }));
+            const text = axis + ' ' + CNC.fr(value) + ' mm';
+            tags.push({ x: (from[0] + to[0]) / 2, y: (from[1] + to[1]) / 2, text, cls: 'leg ' + axis });
+          }
+          // cote trop petite à l'écran : étiquettes en colonne à droite, pour laisser voir les points
+          if (legs.length && Math.hypot(q[0] - p[0], q[1] - p[1]) < 130) {
+            const ends = [p, q, ...legs.map(k => k.to)];
+            const x = Math.max(...ends.map(k => k[0])) + 68;
+            const y = Math.min(...ends.map(k => k[1]));
+            tags.forEach((t, i) => Object.assign(t, { x, y: y + 26 * i }));
+          }
+          // étiquettes décalées vers le bas tant qu'elles se recouvrent
+          tags.forEach((t, i) => {
+            const hit = k =>
+              Math.abs(k.y - t.y) < 26 && Math.abs(k.x - t.x) < (k.text.length + t.text.length) * 3.7 + 18;
+            for (let n = 0; n < 8 && tags.slice(0, i).some(hit); n++) t.y += 13;
+          });
+          tags.forEach(t => o.push(this.tag(t.x, t.y, t.text, t.cls)));
         } else if (a) o.push(this.mark(a, 'pick'));
         if (this.hover) {
           const h = this.hover;

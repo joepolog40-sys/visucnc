@@ -781,6 +781,8 @@ ok('mesure : plans, arêtes, angles et distances', () => {
   assert.equal(h.kind, 'planes');
   near(h.value, 12, 'profondeur entre deux plans');
   near(h.foot[2], 7, 'pied de la cote');
+  near(h.delta[2], 12, 'écart Z entre deux plans');
+  near(h.delta[0], 0, 'écart X entre deux plans');
   const q = (25.51 * Math.PI) / 180;
   const g = between.planes({ p: [0, 0, 0], n: [Math.cos(q), 0, Math.sin(q)] }, { p: [0, 0, 19], n: [0, 0, 1] });
   near(g.value, 64.49, 'angle entre plans');

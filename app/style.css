@@ -353,6 +353,7 @@ canvas:active {
   display: none;
 }
 #mres {
+  align-items: baseline;
   display: grid;
   grid-template-columns: auto 1fr;
   gap: 2px 12px;
@@ -360,7 +361,7 @@ canvas:active {
   font-variant-numeric: tabular-nums;
 }
 #mres strong {
-  grid-column: 1 / -1;
+  text-align: right;
   font-size: 22px;
   font-weight: 600;
   line-height: 1.3;
@@ -390,6 +391,30 @@ canvas:active {
   stroke: var(--acc);
   stroke-width: 1;
   stroke-dasharray: 4 4;
+}
+#ink .leg {
+  stroke-width: 2;
+}
+#ink .X {
+  --axis: light-dark(#a8322a, #e58a83);
+}
+#ink .Y {
+  --axis: light-dark(#2c7347, #7cc597);
+}
+#ink .Z {
+  --axis: light-dark(#6a4a9c, #b79be0);
+}
+#ink line.leg {
+  stroke: var(--axis);
+  stroke-dasharray: 6 3;
+}
+#ink .tag.leg rect {
+  stroke: var(--axis);
+  stroke-width: 1;
+}
+#ink .tag.leg text {
+  fill: var(--axis);
+  stroke: none;
 }
 #ink .pick,
 #ink .hover {

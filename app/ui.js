@@ -440,10 +440,9 @@
     $('mhint').textContent = m.hint;
     const out = [];
     if (r) {
-      out.push(el('strong', { text: m.text(r) }));
+      out.push(el('span', { text: r.kind === 'angle' ? 'Angle' : 'Direct' }), el('strong', { text: m.text(r) }));
       const line = (a, b) => out.push(el('span', { text: a }), el('b', { text: b }));
-      if (r.kind === 'points') ['X', 'Y', 'Z'].forEach((a, i) => line(a, fr(r.delta[i]) + ' mm'));
-      if (r.kind === 'planes') line('Plans parallèles', 'à 90°');
+      if (r.delta) ['X', 'Y', 'Z'].forEach((a, i) => line(a, fr(r.delta[i]) + ' mm'));
       if (r.kind === 'angle') line("Écart à l'équerre", fr(r.square) + '°');
       const T = app.tools();
       const guess = m.picks.some(q => {

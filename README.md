@@ -58,7 +58,7 @@ Non comparés : formes libres et rainures de chant.
 
 ## Mesurer
 
-Bouton **Mesurer** ou touche `M`. « 2 points » s'accroche aux angles, aux arêtes et aux centres de trous, et donne la distance et les écarts X, Y, Z. « 2 plans » donne la distance entre deux faces parallèles, sinon l'angle. `Échap` efface, puis quitte. Les cotes sont calculées sur les plans exacts du programme ; celles qui dépendent d'un diamètre d'outil supposé sont signalées.
+Bouton **Mesurer** ou touche `M`. « 2 points » s'accroche aux angles, aux arêtes et aux centres de trous, et donne la distance et les écarts X, Y, Z. « 2 plans » donne la distance entre deux faces parallèles et ses écarts X, Y, Z, sinon l'angle. `Échap` efface, puis quitte. Les cotes sont calculées sur les plans exacts du programme ; celles qui dépendent d'un diamètre d'outil supposé sont signalées.
 
 ## Organisation du code
 
