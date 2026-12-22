@@ -249,7 +249,7 @@
           const face = g.face || 'top';
 const top = face === 'top' ? T : 0, ax = [0, 0, face === 'top' ? -1 : 1];
           let d = g.pocket ? diaOf(op.tool ? {} : g) : g.dia || 4; if (g.pocket && !d) { noTool = true; d = Math.min(8, g.pocket.l, g.pocket.b); }
-          const run = g.pocket && CNC.pocket({ ...g.pocket, top }, d);
+          if (g.pocket) g.d = d; const run = g.pocket && CNC.pocket({ ...g.pocket, top }, d);
           if (run) {                                       // poche : vrai parcours de fraise
             let at = null, pass = 0; back.top = [0, 0, top];
             for (const s of run) {
@@ -333,6 +333,8 @@ const top = face === 'top' ? T : 0, ax = [0, 0, face === 'top' ? -1 : 1];
     ops.forEach((o, oi) => {
       if (o.off || !(o.last > o.first)) return; const K = o.cutting, cuts = moves.slice(o.first, o.last).filter(m => m.k === 'line' || m.k === 'slot' || m.k === 'cyl'); if (!cuts.length) return;
       const depth = Math.max(...cuts.map(m => m.k === 'cyl' ? Math.hypot(...m.b.map((v, i) => v - m.a[i])) : m.face === 'bottom' ? Math.max(m.a[2], m.b[2]) : T - Math.min(m.a[2], m.b[2])));
+      o.depth = depth; o.holes = o.geo.filter(g => g.k === 'hole').length;
+      { const g = o.geo[0], P = g.poly; if (g.slot && g.full && P) { const a = [(P[0][0] + P[3][0]) / 2, (P[0][1] + P[3][1]) / 2], b = [(P[1][0] + P[2][0]) / 2, (P[1][1] + P[2][1]) / 2], q = p => p[0] > fin.x0 + 1 && p[0] < fin.x1 - 1 && p[1] > fin.y0 + 1 && p[1] < fin.y1 - 1; if (q(a) || q(b)) say('info', oi, 'Rainure arrêtée dans le panneau, à pleine profondeur jusqu\'au bout : si l\'outil est une lame ronde, elle entame le bois au-delà', [...(q(b) ? b : a), T]); } }
       if (o.kind !== 'rainure') { if (!K.len) blind = true; else if (depth > K.len + .01) say('erreur', oi, 'COLLISION du porte-outil : il faut descendre de ' + F(depth) + ' mm, l\'outil n\'a que ' + F(K.len) + ' mm utiles', cuts[0].b); else if (depth > K.len - 3) say('attention', oi, 'Le porte-outil passe à ' + F(K.len - depth) + ' mm du panneau', cuts[0].b); }
       const g0 = o.geo[0], td = tools[o.tool]; if (g0 && g0.dia > 0 && td > 0 && o.kind !== 'rainure' && Math.abs(g0.dia - td) > .05) say('erreur', oi, 'Le programme demande Ø' + F(g0.dia) + ', mais l\'outil ' + o.tool + ' fait Ø' + F(td) + ' dans la table');
       if (o.tool) { const c = o.kind === 'percage' || o.kind === 'chant' ? 'mèche' : o.kind === 'rainure' ? 'lame' : 'fraise', q = use[o.tool]; if (q && q[0] !== c) say('attention', oi, 'L\'outil ' + o.tool + ' sert de ' + c + ' ici et de ' + q[0] + ' à ' + nm(q[1])); else use[o.tool] = [c, oi]; }

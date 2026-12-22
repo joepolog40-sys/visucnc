@@ -214,8 +214,8 @@
           const rk = String(o.RK || 'NOWRK').toUpperCase(), s = (/^(WRKL|WRK|1)$/.test(rk) ? 1 : /^(WRKR|2)$/.test(rk) ? -1 : 0) * (F.det2(M) < 0 ? -1 : 1);
           const u = [(e[0] - a[0]) / l, (e[1] - a[1]) / l], n = [-u[1], u[0]], lo = s * nb / 2 - nb / 2, hi = s * nb / 2 + nb / 2;
           const z = o.Z_ !== undefined && o.Z_ !== '' ? ev(o.Z_) : T - ev(o.TI);
-          op.geo.push({ k: 'area', z, dia: nb, slot: true, score: ev(o.TV, 0), poly: [[a[0] + n[0] * lo, a[1] + n[1] * lo], [e[0] + n[0] * lo, e[1] + n[1] * lo], [e[0] + n[0] * hi, e[1] + n[1] * hi], [a[0] + n[0] * hi, a[1] + n[1] * hi]] });
-          op.info = 'largeur ' + nb + ', prof. ' + Math.round((T - z) * 100) / 100;
+          op.geo.push({ k: 'area', z, dia: nb, slot: true, full: /^(MOD)?0$/i.test(o.EM || 'MOD0'), score: ev(o.TV, 0), poly: [[a[0] + n[0] * lo, a[1] + n[1] * lo], [e[0] + n[0] * lo, e[1] + n[1] * lo], [e[0] + n[0] * hi, e[1] + n[1] * hi], [a[0] + n[0] * hi, a[1] + n[1] * hi]] });
+          op.way = DIRT[String(o.MN || '').toUpperCase()]; op.info = 'largeur ' + nb + ', prof. ' + Math.round((T - z) * 100) / 100;
         } else if (b.id === 112) {
           op.kind = 'poche';
           const M = frame(o.KO); if (!F.flat(M)) throw new Error('poche dans un plan incliné');
@@ -232,8 +232,34 @@
     });
     return job;
   }
+  /* Traduction du code, ligne par ligne, d'après la description du format MPR. Rien n'est écrit quand le sens n'est pas connu. */
+  const RKT = { NOWRK: 'outil centré sur la ligne', WRKL: 'outil à gauche de la ligne', WRK: 'outil à gauche de la ligne', WRKR: 'outil à droite de la ligne' }, DIRT = { GL: 'en avalant', GGL: 'en opposition' }, APP = { TAN: 'tangentielle', SEI: 'par le côté', SEN: 'verticale' };
+  const say = (v, t) => t[String(v).toUpperCase()], mm = t => v => t + ' : ' + v + ' mm', std = (t, u) => v => t + ' : ' + (/^STANDARD$/i.test(v) ? 'celle de la base d\'outils' : v + (u || ''));
+  const COM = {
+    MNM: v => 'nom : ' + v, KM: v => v && 'commentaire', KO: v => 'repère ' + v + (/^0+$/.test(v) ? ' (celui de la pièce)' : ''), TNO: v => 'outil n° ' + v, T_: v => 'outil n° ' + v, TI: mm('profondeur'),
+    F_: std('avance', ' m/min'), RK: v => say(v, RKT), HP: v => 'hotte : ' + (['automatique', 'basse', 'au milieu', 'haute'][v] || v), SP: v => 'broche : ' + (['automatique', 'gauche', 'droite', 'gauche et droite'][v] || v), YVE: v => 'décalage Y de la 2e broche : ' + v, EN: v => +v ? 'étape active' : 'étape désactivée', '??': () => 'condition d\'exécution'
+  }, DRILL = { XA: mm('position X'), YA: mm('position Y'), ZA: mm('position Z'), DU: mm('diamètre'), AN: v => 'nombre de trous : ' + v, AB: mm('entraxe des trous'), MI: v => +v ? 'XA et YA = milieu de la rangée' : 'XA et YA = premier trou', XR: v => 'direction de la rangée en X : ' + v, YR: v => 'direction de la rangée en Y : ' + v, WI: v => 'angle : ' + v + '°', S_: v => 'rotation ' + (['lente', 'normale', 'rapide'][v] || v),
+    BM: v => ({ LS: 'trou borgne', SS: 'trou borgne', LSL: 'trou traversant', SSS: 'trou traversant', XP: 'perce le chant gauche, vers +X', XM: 'perce le chant droit, vers −X', YP: 'perce le chant avant, vers +Y', YM: 'perce le chant arrière, vers −Y' })[v.toUpperCase()] };
+  const DICT = {
+    head: { VERSION: v => 'version du format', INCH: v => +v ? 'dimensions en pouces' : 'dimensions en mm', _BSX: mm('longueur finie'), _BSY: mm('largeur finie'), _BSZ: mm('épaisseur') },
+    100: { LA: v => 'longueur finie : ' + v, BR: v => 'largeur finie : ' + v, DI: v => 'épaisseur : ' + v, AX: mm('surcote totale du brut en X'), AY: mm('surcote totale du brut en Y'), FNX: mm('pièce finie décalée dans le brut en X'), FNY: mm('pièce finie décalée dans le brut en Y'), RNX: mm('brut décalé de la butée en X'), RNY: mm('brut décalé de la butée en Y'), RL: mm('longueur du brut'), RB: mm('largeur du brut') },
+    102: DRILL, 103: DRILL, 131: DRILL,
+    105: { EA: v => 'début du contour : ' + v, EE: v => 'fin du contour : ' + v, ZA: v => 'hauteur Z de l\'outil : ' + v, MDA: v => 'entrée ' + (APP[v.slice(0, 3).toUpperCase()] || v), MDE: v => 'sortie ' + (APP[v.slice(0, 3).toUpperCase()] || v), S_: std('rotation') },
+    109: { XA: mm('départ X'), YA: mm('départ Y'), ZA: v => 'surface de référence Z : ' + v, XE: mm('arrivée X'), YE: mm('arrivée Y'), NB: mm('largeur de la rainure'), TV: mm('profondeur de l\'incision avant sciage'), MV: v => 'incision ' + say(v, DIRT), MN: v => 'sciage ' + say(v, DIRT), EM: v => say(v, { MOD0: 'pleine profondeur jusqu\'aux deux bouts', MOD1: 'longueur de coupe limitée aux deux bouts' }), S_: std('rotation') },
+    112: { XA: mm('centre X'), YA: mm('centre Y'), LA: mm('longueur de la poche'), BR: mm('largeur de la poche'), RD: mm('rayon des angles'), ZT: v => +v ? 'profondeur par passe : ' + v + ' mm' : 'en une seule passe', XY: v => 'recouvrement : ' + v + ' %', WI: v => 'angle : ' + v + '°', S_: std('rotation') },
+    139: { IN: v => 'sous-programme appelé : ' + v, XA: mm('position X'), YA: mm('position Y'), VA: v => { const m = v.trim().match(/^(\S+)\s+(.+)$/); return m && (/^werkzeug$/i.test(m[1]) ? 'transmet l\'outil n° ' + m[2] : /^zmass$/i.test(m[1]) ? 'transmet la hauteur Z : ' + m[2] + ' mm' : 'transmet ' + m[1] + ' = ' + m[2]); } }
+  }, TITLE = { ...NAMES, 100: 'Pièce', 101: 'Commentaire', 139: 'Composant (sous-programme)' };
+  function explain(lines) {
+    let at = '';
+    return lines.map(raw => {
+      const s = raw.trim(); let m;
+      if (/^\[H/i.test(s)) { at = 'head'; return 'En-tête'; } if (/^\[\d/.test(s)) { at = 'vars'; return 'Variables'; } if (/^\[K/i.test(s)) { at = ''; return 'Repères'; } if ((m = s.match(/^\](\d+)/))) { at = ''; return 'Contour ' + m[1]; } if (s === '!') { at = ''; return 'Fin du programme'; }
+      if ((m = s.match(/^<\s*(\d+)/))) { at = m[1]; return TITLE[at] || ''; }
+      m = s.match(/^([^=\s"]+)\s*=\s*"?(.*?)"?\s*$/); if (!m || m[2] === '' || !DICT[at]) return ''; const f = DICT[at][m[1]] || at !== 'head' && COM[m[1]], t = f && f(m[2]); return t && !/undefined/.test(t) ? t : '';
+    });
+  }
   CNC.register({
-    id: 'woodwop', nom: 'woodWOP (Homag, Weeke)', ext: ['mpr'], etat: 'Principal', parse,
+    explain, id: 'woodwop', nom: 'woodWOP (Homag, Weeke)', ext: ['mpr'], etat: 'Principal', parse,
     detect: (t, n) => /<\s*100\s*\\/.test(t) ? 1 : /^\s*\[H/m.test(t) && /VERSION=/.test(t) ? .8 : /\.mprx?e?$/i.test(n) ? .3 : 0
   });
 })();

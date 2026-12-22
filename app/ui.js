@@ -46,14 +46,43 @@
     cur.build = CNC.build(cur.job, tools(), params()); pin(null); $('oLow').hidden = true; const S = cur.job.fin || cur.job.stock;
     $('file').replaceChildren(el('b', { text: cur.name }), ' · ' + [S.x1 - S.x0, S.y1 - S.y0, S.t].map(fmt).join(' × ') + ' mm · ' + cur.conn.nom + (cur.conn.etat === 'Expérimental' ? ' (expérimental)' : ''));
     const raw = cur.job.fin && (cur.job.fin.x1 !== cur.job.stock.x1 || cur.job.fin.y1 !== cur.job.stock.y1 || cur.job.stock.x0 || cur.job.stock.y0); $('oRaw').hidden = !raw;
-    if (V) { V.load(cur.job, cur.build, keep); $('oLow').hidden = !V.hasLow; } $('tl').value = 1000; if (V && keep) V.seek(cur.build.total); ops(); checks(); toolTab(); code(); status();
+    if (V) { V.load(cur.job, cur.build, keep); $('oLow').hidden = !V.hasLow; } $('tl').value = 1000; if (V && keep) V.seek(cur.build.total); ops(); checks(); toolTab(); code(); strip(); shown = -2; card(sel); status();
   }
 
   /* ---------- Onglets ---------- */
   function row(op, i) {
     const b = el('button', { class: 'row' + (op.off ? ' off' : '') + (i === sel ? ' sel' : ''), 'data-op': i, onclick: () => playFrom(i), title: 'Lire à partir de 2 secondes avant cette étape' }), sw = el('i'); sw.style.setProperty('--k', kindCss(op.kind)); const n = op.geo.length;
-    const d = [op.sub, op.info, n > 1 ? n + ' trous' : '', op.tool ? 'outil ' + op.tool : op.geo[0] && op.geo[0].dia ? 'Ø' + fmt(op.geo[0].dia) : '', 'ligne ' + op.line].filter(Boolean).join(' · '), K = op.cutting, spd = K && op.time > 0 ? 'avance ' + fmt(K.feed) + ' m/min' + (K.feedSrc === 'estimé' ? ' (estimée)' : '') + (K.rpm ? ' · ' + K.rpm + ' tr/min' : op.spin ? ' · rotation ' + op.spin : '') + ' · ' + dur(op.time) : '', cal = op.calib && 'Calibrage : enlève ' + fmt(op.calib[0]) + ' mm à gauche, ' + fmt(op.calib[1]) + ' à droite, ' + fmt(op.calib[2]) + ' devant, ' + fmt(op.calib[3]) + ' derrière';
-    b.append(sw, el('span', {}, el('b', { text: (i + 1) + '. ' + op.name }), el('small', { text: d }), cal ? el('small', { text: cal }) : null, spd ? el('small', { text: spd }) : null, op.assumed ? el('small', { class: 'bad', text: 'Passage supposé : il manque ' + op.missing }) : op.unsupported ? el('small', { class: 'bad', text: op.missing ? 'Non simulé : il manque ' + op.missing : 'Non simulé' }) : op.off ? el('small', { text: 'Désactivé dans le programme' }) : null)); return b;
+    const d = [n > 1 ? n + ' trous' : '', op.depth > 0 ? 'prof. ' + fmt(op.depth) : '', op.tool ? 'outil ' + op.tool : op.geo[0] && op.geo[0].dia ? 'Ø' + fmt(op.geo[0].dia) : '', op.sub].filter(Boolean).join(' · '), w = cur.build.checks.find(c => c.op === i && c.lvl !== 'info');
+    b.append(sw, el('span', {}, el('span', { class: 'rt' }, el('b', { text: (i + 1) + '. ' + op.name }), w && !op.unsupported ? el('em', { class: w.lvl, text: w.lvl === 'erreur' ? 'erreur' : op.assumed ? 'supposé' : 'à vérifier' }) : null, op.time > 0 ? el('span', { text: dur(op.time) }) : null), el('small', { text: d }), op.unsupported ? el('small', { class: 'bad', text: op.missing ? 'Non simulé : il manque ' + op.missing : 'Non simulé' }) : op.off ? el('small', { text: 'Désactivé dans le programme' }) : null)); return b;
+  }
+  /* Fiche de l'étape en cours : coupe du panneau à l'échelle et valeurs en clair. */
+  const NS = 'http://www.w3.org/2000/svg', sv = (t, a, x) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); if (x !== undefined) e.textContent = x; return e; };
+  function section(op) {
+    const T = cur.job.stock.t, W = 132, h = Math.min(56, Math.max(22, T * 2.2)), k = h / T, y0 = 30, g = op.geo[0], d = g.d || g.dia || 6, s = sv('svg', { viewBox: '0 0 ' + W + ' 104', width: W, height: 104, role: 'img', 'aria-label': 'Coupe du panneau' }), col = kindCss(op.kind), dep = op.depth;
+    s.append(sv('rect', { x: 6, y: y0, width: W - 12, height: h, fill: 'rgb(219,186,140)', stroke: 'rgb(120,90,55)' }));
+    if (op.kind === 'chant') s.append(sv('rect', { x: 6, y: y0 + h - (g.p[2] + d / 2) * k, width: Math.min(W - 24, dep * k), height: d * k, fill: col }));
+    else { const under = g.k === 'hole' && g.dir[2] > 0 || g.face === 'bottom', w = Math.max(5, Math.min(46, (g.k === 'area' && g.pocket ? 46 / k : d) * k)), out = g.k === 'path' && g.comp && op.calib, x = out ? W - 6 - Math.max(4, op.calib[1] * k) : 6 + (W - 12) / 2 - w / 2, hh = Math.min(h + 12, dep * k); s.append(sv('rect', { x, y: under ? y0 + h - hh : y0, width: out ? Math.min(w, 16) : w, height: hh, fill: col, 'fill-opacity': .85 })); }
+    const tx = (y, t) => s.append(sv('text', { x: W / 2, y, 'text-anchor': 'middle', 'font-size': 12, fill: 'currentColor' }, t)), rest = T - dep;
+    tx(20, (op.kind === 'chant' ? 'chant, prof. ' : 'prof. ') + fmt(dep) + ' mm'); tx(y0 + h + 20 > 100 ? 100 : y0 + h + 20, op.kind === 'chant' ? 'à Z ' + fmt(g.p[2]) + ' sur ' + fmt(T) : rest > .01 ? 'reste ' + fmt(rest) + ' sur ' + fmt(T) : rest < -.01 ? 'dépasse de ' + fmt(-rest) + ' dessous' : 'traverse'); return s;
+  }
+  let shown = -2;
+  function card(i, force) {
+    if (i === shown && !force) return; shown = i; const C = $('card'), op = cur && cur.job.ops[i]; C.hidden = !op; if (!op) return; const K = op.cutting, g = op.geo[0], out = [el('h2', { text: (i + 1) + '. ' + op.name })];
+    if (g && K && op.depth > 0) {
+      const src = { fichier: 'fichier', table: 'vos outils', 'estimé': 'estimé' }, own = g.dia > 0, tb = tools()[op.tool] > 0, slot = op.kind === 'rainure', q = g.poly, p = g.p || (g.pts ? g.pts[0] : slot ? [(q[0][0] + q[3][0]) / 2, (q[0][1] + q[3][1]) / 2] : [q.reduce((a, v) => a + v[0], 0) / q.length, q.reduce((a, v) => a + v[1], 0) / q.length]), L = [];
+      const add = (a, b, c, bad) => L.push(el('div', {}, el('dt', { text: a }), el('dd', {}, el('b', { text: b }), c ? el('small', { class: bad ? 'bad' : '', text: c }) : null)));
+      if (op.tool) add('Outil', 'n° ' + op.tool); add(slot ? 'Largeur' : 'Diamètre', fmt(g.d || g.dia || 0) + ' mm', own ? 'fichier' : tb ? 'vos outils' : 'provisoire, à saisir', !own && !tb);
+      add('Avance', fmt(K.feed) + ' m/min', src[K.feedSrc]); add('Rotation', K.rpm ? K.rpm + ' tr/min' : op.spin || 'inconnue', K.rpm ? src[K.rpmSrc] : op.spin ? 'fichier' : 'base d\'outils');
+      add('Durée', dur(op.time)); if (op.calib) add('Enlève', [...new Set(op.calib)].length === 1 ? fmt(op.calib[0]) + ' mm par côté' : op.calib.map(fmt).join(' / ') + ' mm', [...new Set(op.calib)].length === 1 ? '' : 'gauche, droite, devant, derrière'); else add(op.holes > 1 ? op.holes + ' trous dès' : slot ? 'Départ, à l\'axe' : g.k === 'area' ? 'Centre' : 'Départ', 'X ' + fmt(p[0]) + '  Y ' + fmt(p[1]));
+      out.push(el('div', { class: 'cg' }, section(op), el('dl', {}, ...L)));
+    }
+    cur.build.checks.filter(c => c.op === i).slice(0, 4).forEach(c => out.push(el(c.p ? 'button' : 'p', { class: 'pb ' + c.lvl, text: c.msg, ...(c.p ? { onclick: () => pin(c.p) } : {}) })));
+    C.replaceChildren(...out);
+  }
+  /* Frise : une couleur par étape, largeur = durée. */
+  function strip() {
+    const T = cur.build.total, S = $('strip'), O = cur.job.ops; if (!(T > 0) || O.length > 600) return S.replaceChildren();
+    S.replaceChildren(...O.map((o, i) => { if (!(o.time > 0)) return null; const m = cur.build.moves[o.first], e = el('i', { title: (i + 1) + '. ' + o.name + ' · ' + dur(o.time), 'data-op': i, class: cur.build.checks.some(c => c.op === i && c.lvl === 'erreur') ? 'erreur' : '' }); e.style.cssText = 'left:' + 100 * m.t0 / T + '%;width:' + 100 * o.time / T + '%;background:' + kindCss(o.kind); return e; }).filter(Boolean));
   }
   function ops() { const J = cur.job, max = 1500; $('ops').replaceChildren(...(J.ops.length ? [el('p', { text: 'Durée estimée : ' + dur(cur.build.total) + ', sans les changements d\'outil. La lecture à 1× est en temps réel.' })] : []), ...(J.title ? [el('p', { text: J.title })] : []), ...J.ops.slice(0, max).map(row), ...(J.ops.length > max ? [el('p', { text: 'Liste limitée aux ' + max + ' premiers usinages. Les ' + J.ops.length + ' sont simulés en 3D.' })] : []), ...(J.ops.length ? [] : [el('p', { text: 'Aucun usinage dans ce fichier.' })])); }
   function checks() {
@@ -92,20 +121,21 @@
   let codeFrom = 1; const LIM = 1200;
   function code() {
     const L = cur.text.split(/\r\n|\r|\n/), at = sel >= 0 ? cur.job.ops[sel].line : 1; codeFrom = Math.max(1, Math.min(at - 200, L.length - LIM + 1)); const o = cur.job.ops[sel], hit = n => o && (n >= o.line && n <= o.end || o.extra && n >= o.extra[0] && n <= o.extra[1]);
-    $('code').replaceChildren(...L.slice(codeFrom - 1, codeFrom - 1 + LIM).map((s, i) => { const n = codeFrom + i; return el('div', { 'data-n': n, class: hit(n) ? 'hl' : '', text: s }); }), ...(L.length > LIM ? [el('p', { text: 'Lignes ' + codeFrom + ' à ' + Math.min(L.length, codeFrom + LIM - 1) + ' sur ' + L.length + '. Choisir un usinage pour afficher sa partie du code.', style: 'padding:0 12px' })] : []));
+    if (cur.ex === undefined) cur.ex = cur.conn.explain && L.length < 60000 ? cur.conn.explain(L) : null; const ex = cur.ex;
+    $('code').replaceChildren(...L.slice(codeFrom - 1, codeFrom - 1 + LIM).map((s, i) => { const n = codeFrom + i, x = ex && ex[n - 1]; return el('div', { 'data-n': n, class: (hit(n) ? 'hl' : '') + (/^\s*[<\[\]]/.test(s) ? ' hd' : '') }, el('span', { text: s }), x ? el('em', { text: x }) : null); }), ...(L.length > LIM ? [el('p', { text: 'Lignes ' + codeFrom + ' à ' + Math.min(L.length, codeFrom + LIM - 1) + ' sur ' + L.length + '. Choisir un usinage pour afficher sa partie du code.', style: 'padding:0 12px' })] : []));
     if (o && !$('code').hidden) { const h = $('code').querySelector('[data-n="' + o.line + '"]'); if (h) h.scrollIntoView({ block: 'center' }); }
   }
   $('code').addEventListener('click', e => { const d = e.target.closest('[data-n]'); if (!d) return; const n = +d.dataset.n, i = cur.job.ops.findIndex(o => n >= o.line && n <= o.end || o.extra && n >= o.extra[0] && n <= o.extra[1]); if (i >= 0) select(i, false); });
   function select(i, toggle) {
     sel = toggle && sel === i ? -1 : i; if (V) { V.sel = sel; V.draw(); }
-    document.querySelectorAll('#ops .row').forEach(r => r.classList.toggle('sel', +r.dataset.op === sel)); const r = document.querySelector('#ops .row.sel'); if (r && !$('ops').hidden) r.scrollIntoView({ block: 'nearest' }); code();
+    document.querySelectorAll('#ops .row').forEach(r => r.classList.toggle('sel', +r.dataset.op === sel)); const r = document.querySelector('#ops .row.sel'); if (r && !$('ops').hidden) r.scrollIntoView({ block: 'nearest' }); card(sel); code();
   }
   const TABS = [...document.querySelectorAll('#tabs button')];
-  const tab = b => { TABS.forEach(t => { const on = t === b; t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1; $(t.getAttribute('aria-controls')).hidden = !on; }); if (cur && b.id === 't-code') code(); };
+  const tab = b => { TABS.forEach(t => { const on = t === b; t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1; $(t.getAttribute('aria-controls')).hidden = !on; }); if (cur && b.id === 't-code') code(); $('card').classList.toggle('off', b.id === 't-tool' || b.id === 't-chk'); };
   TABS.forEach((b, i) => { b.addEventListener('click', () => tab(b)); b.addEventListener('keydown', e => { const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0; if (d) { const n = TABS[(i + d + TABS.length) % TABS.length]; tab(n); n.focus(); } }); });
 
   /* ---------- Lecture ---------- */
-  const stat = el('div', { id: 'stat', 'aria-live': 'off', style: 'font-size:14px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:1.45em' }); $('tl').parentNode.prepend(stat, el('div', { id: 'hud' })); new ResizeObserver(() => { $('opts').style.bottom = $('play').offsetHeight + 10 + 'px'; }).observe($('play'));
+  const stat = el('div', { id: 'stat', 'aria-live': 'off', style: 'font-size:14px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:1.45em' }); $('tl').parentNode.prepend(stat, el('div', { id: 'hud' }), el('div', { id: 'strip', 'aria-hidden': 'true', onclick: e => { const o = e.target.dataset.op; if (o !== undefined) playFrom(+o); } })); new ResizeObserver(() => { $('opts').style.bottom = $('play').offsetHeight + 10 + 'px'; }).observe($('play'));
   const toolName = m => { const o = cur.job.ops[m.op], miss = o.tool && !(tools()[o.tool] > 0) && !(o.geo[0] && o.geo[0].dia > 0); return ' · ' + (o.kind === 'rainure' ? 'lame, largeur ' : o.kind === 'percage' || o.kind === 'chant' ? 'mèche Ø' : 'fraise Ø') + fmt(m.r * 2) + (o.tool ? ' (outil ' + o.tool + (miss ? ', diamètre à saisir' : '') + ')' : ''); };
   function status() { const m = V && cur && cur.build.moves[V.index(V.time)]; stat.textContent = m ? (m.op + 1) + '. ' + cur.job.ops[m.op].name + (m.note ? ' · ' + m.note : '') + toolName(m) : cur ? 'Pièce terminée' : ''; hud(m); }
   function hud(m) {
@@ -120,7 +150,7 @@
   }
   function stop() { playing = 0; aim = -1; $('go').textContent = 'Lire'; if (cur) status(); }
   function step(t) { if (!playing) return; const dt = Math.max(0, Math.min(.1, (t - playing) / 1000)); playing = Math.max(1, t); V.seek(V.time + dt * $('spd').value); $('tl').value = 1000 * V.time / cur.build.total; follow(); status(); if (V.time >= cur.build.total) return stop(); requestAnimationFrame(step); }
-  function follow() { const i = V.index(V.time), m = cur.build.moves[i]; if (m && m.op >= aim) aim = -1; if (m && m.op !== sel && playing && aim < 0) { sel = m.op; document.querySelectorAll('#ops .row').forEach(r => r.classList.toggle('sel', +r.dataset.op === sel)); const r = document.querySelector('#ops .row.sel'); if (r && !$('ops').hidden) r.scrollIntoView({ block: 'nearest' }); if (!$('code').hidden) code(); } }
+  function follow() { const i = V.index(V.time), m = cur.build.moves[i]; if (m && m.op >= aim) aim = -1; if (m && m.op !== sel && playing && aim < 0) { sel = m.op; card(sel); document.querySelectorAll('#ops .row').forEach(r => r.classList.toggle('sel', +r.dataset.op === sel)); const r = document.querySelector('#ops .row.sel'); if (r && !$('ops').hidden) r.scrollIntoView({ block: 'nearest' }); if (!$('code').hidden) code(); } }
   $('go').addEventListener('click', () => { if (!V || !cur || !cur.build.moves.length) return; if (playing) return stop(); if (V.time >= cur.build.total) V.seek(0); run(); });
   $('tl').addEventListener('input', e => { if (!V || !cur) return; stop(); V.seek(cur.build.total * e.target.value / 1000); status(); });
 
