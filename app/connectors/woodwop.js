@@ -32,9 +32,14 @@
   }
   const obj = kv => { const o = {}; kv.forEach(([k, v]) => { if (!(k in o)) o[k] = v; }); return o; };
 
-  function parse(text) {
+  /* Composants (macro 139) : opt.components = { 'nom.mpr': texte }, ou fichiers ajoutés après le « ! » final. */
+  function parse(text, opt) {
+    opt = opt || {}; const depth = opt.depth || 0, cutAt = text.search(/^!\s*$/m), tail = cutAt < 0 ? '' : text.slice(cutAt + 1); if (cutAt >= 0) text = text.slice(0, cutAt + 1);
+    const lib = {}; for (const k in opt.components || {}) lib[k.toLowerCase()] = opt.components[k];
+    const inner = tail.split(/^!\s*$/m).map(t => t.slice(Math.max(0, t.search(/^\[H/m)))).filter(t => /^\[H/.test(t));
     const B = blocks(text), job = CNC.newJob(), defs = {}, note = (msg, op, lvl) => job.notes.push({ msg, op, lvl: lvl || 'attention' });
     B.filter(b => b.t === 'vars').forEach(b => b.kv.forEach(([k, v]) => { if (k !== 'KM') defs[k] = v; }));
+    for (const k in opt.vars || {}) { const n = k in defs ? k : Object.keys(defs).find(d => d.toUpperCase() === k.toUpperCase()); if (n) defs[n] = String(opt.vars[k]); }
     const head = obj((B.find(b => b.t === 'head') || { kv: [] }).kv);
     const wb = B.find(b => b.t === 'macro' && b.id === 100), W = wb ? obj(wb.kv) : {};
     const extra = { _BSX: +head._BSX, _BSY: +head._BSY, _BSZ: +head._BSZ };
@@ -43,7 +48,7 @@
     const L = ev(W.LA, extra._BSX), Br = ev(W.BR, extra._BSY), T = ev(W.DI, extra._BSZ);
     if (!(L > 0 && Br > 0 && T > 0)) throw new Error('Dimensions de la pièce introuvables (macro WerkStck).');
     Object.assign(extra, { L, B: Br, D: T, LA: L, BR: Br, DI: T });
-    const fx = ev(W.FNX, 0), fy = ev(W.FNY, 0), rl = ev(W.RL, 0) || +head._RX || 0, rb = ev(W.RB, 0) || +head._RY || 0;
+    const fx = ev(W.FNX, 0), fy = ev(W.FNY, 0), ax = fx > 0 ? ev(W.AX, 0) : 0, ay = fy > 0 ? ev(W.AY, 0) : 0, rl = ev(W.RL, 0) || +head._RX || (ax > fx ? L + ax : 0), rb = ev(W.RB, 0) || +head._RY || (ay > fy ? Br + ay : 0);
     job.fin = { x0: 0, y0: 0, x1: L, y1: Br, t: T };
     job.stock = rl > L + .01 || rb > Br + .01 ? { x0: -fx, y0: -fy, x1: Math.max(rl, L) - fx, y1: Math.max(rb, Br) - fy, t: T } : { ...job.fin };
     if (head.INCH === '1') note('Programme déclaré en pouces : les valeurs sont affichées telles quelles', undefined, 'erreur');
@@ -128,6 +133,31 @@
       return { c, pts };
     };
 
+    function component(b, o, op, oi) {
+      const file = String(o.IN || '').split(/[\\/]/).pop(), va = {}; op.name = 'Composant'; op.sub = [o.MNM, file].filter(Boolean).join(' · ');
+      b.kv.filter(([k]) => k === 'VA').forEach(([, v]) => { const m = v.trim().match(/^(\S+)\s+(.+)$/); if (m) va[m[1]] = ev(m[2]); });
+      const src = lib[file.toLowerCase()] || inner.shift(), M = frame(o.KO), dx = ev(o.XA, 0), dy = ev(o.YA, 0), dz = ev(o.ZA, 0);
+      if (src) {
+        if (depth > 4) throw new Error('composants imbriqués trop profondément');
+        const sub = parse(src, { components: lib, depth: depth + 1, vars: { ...job.vars, ...va } }), T0 = p => F.pt(M, [p[0] + dx, p[1] + dy, p[2] + dz]), base = oi; job.ops.pop();
+        sub.ops.forEach(s => {
+          s.geo.forEach(g => {
+            if (g.k === 'hole') { g.p = T0(g.p); g.dir = F.dir(M, g.dir); } else if (g.k === 'path') { g.pts = g.pts.map(T0); if (F.det2(M) < 0) g.comp = -g.comp; }
+            else { g.poly = g.poly.map(p => T0([p[0], p[1], 0])); g.z += dz; if (g.pocket) { const f = g.pocket.map; g.pocket.map = (x, y) => { const q = f(x, y); return T0([q[0], q[1], 0]); }; } }
+          });
+          s.sub = [file, s.sub].filter(Boolean).join(' · '); s.line = b.line; s.end = b.end; delete s.extra; job.ops.push(s);
+        });
+        sub.notes.forEach(n => note(file + ' : ' + n.msg, n.op === undefined ? undefined : base + n.op, n.lvl)); return;
+      }
+      op.missing = file;
+      if (/^format_r\.mpr$/i.test(file)) {                  // nom courant de mise au format rectangulaire : tour supposé
+        const z = va.ZMass !== undefined ? va.ZMass : -1; op.name = 'Mise au format'; op.kind = 'fraisage'; op.assumed = true; op.tool = va.Werkzeug !== undefined ? String(va.Werkzeug) : '';
+        op.geo.push({ k: 'path', pts: [[L / 2, 0, z], [L, 0, z], [L, Br, z], [0, Br, z], [0, 0, z], [L / 2, 0, z]], comp: -1 }); op.info = 'passage supposé, Z ' + z;
+        note('Passage SUPPOSÉ : le vrai trajet est dans « ' + file + ' ». Départ, sens et entrée de l\'outil inventés. Ajouter ce fichier dans « Outils »', oi); return;
+      }
+      op.unsupported = true; note('Composant « ' + (file || '?') + ' » : ses usinages sont dans un autre fichier. L\'ajouter dans « Outils » pour les voir', oi, 'erreur');
+    }
+
     B.filter(b => b.t === 'macro').forEach(b => {
       const o = obj(b.kv);
       if (b.id === 100) return;
@@ -192,9 +222,8 @@
           op.geo.push({ k: 'area', z: ev(o.ZA, T) - ev(o.TI), poly, pocket: { l: ev(o.LA), b: ev(o.BR), rd: ev(o.RD, 0), depth: T - (ev(o.ZA, T) - ev(o.TI)), zt: ev(o.ZT, 0), xy: ev(o.XY, 80), ccw: Math.round(ev(o.DS, 1)) === 1, map: (x, y) => F.pt(M, [xa + x * cw - y * sw, ya + x * sw + y * cw, 0]) } });
           op.info = ev(o.LA) + ' × ' + ev(o.BR) + ', prof. ' + ev(o.TI);
         } else {
-          op.unsupported = true;
-          if (b.id === 139) note('Composant « ' + (o.IN || o.KM || '?') + ' » : ses usinages sont dans un autre fichier et ne sont pas simulés', oi, 'erreur');
-          else note('Macro ' + op.macro + ' non simulée : ses usinages n\'apparaissent pas en 3D', oi, 'erreur');
+          if (b.id === 139) { component(b, o, op, oi); return; }
+          op.unsupported = true; note('Macro ' + op.macro + ' non simulée : ses usinages n\'apparaissent pas en 3D', oi, 'erreur');
         }
         for (const g of op.geo) if ((g.pts || g.poly || [[...g.p, g.depth]]).some(p => p.some(v => !isFinite(v)))) throw new Error('une coordonnée manque');
       } catch (e) { op.geo = []; op.unsupported = true; note(op.name + ' non simulé : ' + e.message, oi, 'erreur'); }

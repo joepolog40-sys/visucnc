@@ -14,13 +14,22 @@ if (!app.requestSingleInstanceLock()) app.quit();
 /* ---------- Fichiers ---------- */
 const allowed = f => typeof f === 'string' && EXT.includes(path.extname(f).slice(1).toLowerCase());
 const fromArgs = a => a.slice(1).find(x => !x.startsWith('-') && allowed(x) && fs.existsSync(x));
+/* Composants woodWOP appelés par le programme : cherchés à côté du fichier et dans les dossiers ML4 voisins. */
+function components(file, buf) {
+  const near = {}, dir = path.dirname(file); if (path.extname(file).toLowerCase() !== '.mpr') return near;
+  for (const m of buf.toString('latin1').matchAll(/^IN="([^"\r\n]+\.mpr)"/gim)) {
+    const n = m[1].split(/[\\/]/).pop();
+    for (const d of [dir, path.join(dir, 'ML4'), path.join(dir, '..', 'ML4'), path.join(dir, '..', '..', 'ML4')]) { try { const f = path.join(d, n); if (fs.statSync(f).size < 2e6) { near[n.toLowerCase()] = new Uint8Array(fs.readFileSync(f)); break; } } catch (e) { } }
+  }
+  return near;
+}
 function send(file, reload) {
   if (!allowed(file)) return false;
   try {
     if (fs.statSync(file).size > 40e6) { dialog.showErrorBox('VisuCNC', 'Fichier trop volumineux (plus de 40 Mo).'); return false; }
     const buf = fs.readFileSync(file);
     if (!reload) { const old = current; current = file; if (watching) { if (old) fs.unwatchFile(old); follow(); } }
-    win.webContents.send('file', { name: path.basename(file), data: new Uint8Array(buf), reload: !!reload }); return true;
+    win.webContents.send('file', { name: path.basename(file), data: new Uint8Array(buf), near: components(file, buf), reload: !!reload }); return true;
   } catch (e) { if (!reload) dialog.showErrorBox('VisuCNC', 'Lecture impossible : ' + e.message); return false; }
 }
 function follow() { fs.watchFile(current, { interval: 1000 }, (a, b) => { if (a.mtimeMs !== b.mtimeMs && a.size > 0) setTimeout(() => send(current, true), 250); }); }

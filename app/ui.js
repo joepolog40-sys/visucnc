@@ -6,6 +6,9 @@
   let mem = { prof: 'Ma CNC', profiles: { 'Ma CNC': {} } }; try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.profiles && s.profiles[s.prof]) mem = s; } catch (e) { }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(mem)); } catch (e) { } };
   let cur = null, V = null, sel = -1, playing = 0, aim = -1, demoTools = null;      // cur = { name, text, conn, job, build, opt }
+  let comps = {}; try { comps = JSON.parse(localStorage.getItem('visucnc.composants')) || {}; } catch (e) { }
+  const saveComps = () => { try { localStorage.setItem('visucnc.composants', JSON.stringify(comps)); } catch (e) { } };
+  async function addComps(files) { for (const f of files) if (/\.mpr$/i.test(f.name) && f.size < 2e6) comps[f.name.toLowerCase()] = decode(await f.arrayBuffer()); saveComps(); load(cur.name, cur.text, { keep: true }); }
   const tools = () => demoTools || mem.profiles[mem.prof];
   const kindCss = k => { const i = ['percage', 'chant', 'fraisage', 'rainure', 'poche'].indexOf(k), c = V && i >= 0 ? V.colors.kinds[i] : [.5, .5, .5]; return 'rgb(' + c.map(v => Math.round(v * 255)).join(',') + ')'; };
 
@@ -20,17 +23,18 @@
 
   /* ---------- Chargement ---------- */
   function decode(buf) { const b = new Uint8Array(buf); if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b); try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch (e) { return new TextDecoder('windows-1252').decode(b); } }
-  function loadBytes(name, buf, keep) {
+  function loadBytes(name, buf, keep, near) {
     const head = new Uint8Array(buf.slice ? buf.slice(0, 4000) : buf); let zero = 0; head.forEach(x => { if (x === 0) zero++; });
     if (/\.mprxe?$/i.test(name) || zero > 20 && head[0] !== 0xff) { stop(); fail(/\.mprxe?$/i.test(name) ? 'Les fichiers MPRX et MPRXE sont dans un format fermé. Dans woodWOP, enregistrer le programme au format .mpr, puis l\'ouvrir ici.' : 'Ce fichier est binaire. VisuCNC lit les programmes CNC au format texte.'); return; }
-    load(name, decode(buf), { keep });
+    load(name, decode(buf), { keep, near });
   }
   function load(name, text, o) {
     o = o || {}; stop(); if (!o.keep) { demoTools = o.tools ? { ...o.tools } : null; if (!o.demo) $('demo').value = ''; }
-    const id = $('conn').value, conn = id && !o.demo ? CNC.connectors.find(c => c.id === id) : CNC.detect(text, name);
+    const id = $('conn').value, auto = CNC.detect(text, name), sure = auto && auto.detect(text, name) === 1; let conn = id && !o.demo ? CNC.connectors.find(c => c.id === id) : auto;
+    if (sure && conn !== auto) { conn = auto; $('conn').value = ''; }     // format choisi à la main mais contredit par le fichier
     if (!conn) { fail('Format non reconnu pour « ' + name + ' ». Choisir le format dans la liste en haut. S\'il n\'y figure pas, un connecteur doit être ajouté.'); return; }
     try {
-      const opt = o.opt || (o.keep && cur ? cur.opt : {}), job = conn.parse(text, opt); cur = { name, text, conn, job, opt }; fail('');
+      const opt = o.opt || (o.keep && cur ? cur.opt : {}), job = conn.parse(text, { ...opt, components: { ...comps, ...o.near } }); cur = { name, text, conn, job, opt }; fail('');
       if (job.toolHints) for (const k in job.toolHints) if (!(tools()[k] > 0)) tools()[k] = job.toolHints[k];
       sel = -1; if (V) V.sel = -1; rebuild(o.keep); if (o.demo) $('conn').value = '';
     } catch (e) { fail('« ' + name + ' » (' + conn.nom + ') : ' + e.message); }
@@ -46,7 +50,7 @@
   function row(op, i) {
     const b = el('button', { class: 'row' + (op.off ? ' off' : '') + (i === sel ? ' sel' : ''), 'data-op': i, onclick: () => playFrom(i), title: 'Lire à partir de 2 secondes avant cette étape' }), sw = el('i'); sw.style.setProperty('--k', kindCss(op.kind)); const n = op.geo.length;
     const d = [op.sub, op.info, n > 1 ? n + ' trous' : '', op.tool ? 'outil ' + op.tool : op.geo[0] && op.geo[0].dia ? 'Ø' + fmt(op.geo[0].dia) : '', 'ligne ' + op.line].filter(Boolean).join(' · ');
-    b.append(sw, el('span', {}, el('b', { text: (i + 1) + '. ' + op.name }), el('small', { text: d }), op.unsupported ? el('small', { class: 'bad', text: 'Non simulé' }) : op.off ? el('small', { text: 'Désactivé dans le programme' }) : null)); return b;
+    b.append(sw, el('span', {}, el('b', { text: (i + 1) + '. ' + op.name }), el('small', { text: d }), op.assumed ? el('small', { class: 'bad', text: 'Passage supposé : il manque ' + op.missing }) : op.unsupported ? el('small', { class: 'bad', text: op.missing ? 'Non simulé : il manque ' + op.missing : 'Non simulé' }) : op.off ? el('small', { text: 'Désactivé dans le programme' }) : null)); return b;
   }
   function ops() { const J = cur.job, max = 1500; $('ops').replaceChildren(...(J.title ? [el('p', { text: J.title })] : []), ...J.ops.slice(0, max).map(row), ...(J.ops.length > max ? [el('p', { text: 'Liste limitée aux ' + max + ' premiers usinages. Les ' + J.ops.length + ' sont simulés en 3D.' })] : []), ...(J.ops.length ? [] : [el('p', { text: 'Aucun usinage dans ce fichier.' })])); }
   function checks() {
@@ -60,6 +64,10 @@
       const S = cur.job.stock, f = (k, l, v) => el('div', { class: 'f' + (cur.job.needStock ? ' miss' : '') }, el('label', { for: 'st-' + k, text: l }), el('input', { id: 'st-' + k, type: 'number', step: 'any', min: '0', value: Math.round(v * 100) / 100 })), z = el('select', { id: 'st-z' }, el('option', { value: 'dessus', text: 'Dessus' }), el('option', { value: 'dessous', text: 'Dessous' })); z.value = cur.job.zero;
       out.push(el('h2', { text: 'Panneau' }), f('l', 'Longueur X (mm)', S.x1 - S.x0), f('b', 'Largeur Y (mm)', S.y1 - S.y0), f('t', 'Épaisseur Z (mm)', S.t), el('div', { class: 'f' }, el('label', { for: 'st-z', text: 'Zéro Z de la pièce' }), z), el('div', { class: 'act' }, el('button', { text: 'Appliquer', onclick: () => load(cur.name, cur.text, { keep: true, opt: { stock: { l: num($('st-l').value), b: num($('st-b').value), t: num($('st-t').value) }, zero: $('st-z').value } }) })));
     }
+    if (cur.conn.id === 'woodwop' && !demoTools) {
+      const miss = [...new Set(cur.job.ops.map(o => o.missing).filter(Boolean))], inp = el('input', { id: 'compf', type: 'file', multiple: '', accept: '.mpr', hidden: '', onchange: e => addComps([...e.target.files]) }), has = Object.keys(comps);
+      if (miss.length || has.length) out.push(el('h2', { text: 'Composants woodWOP' }), miss.length ? el('p', { text: 'Il manque : ' + miss.join(', ') + '. Ces fichiers sont en général dans le dossier ML4 du PC de la CNC.' }) : null, has.length ? el('p', { text: 'Mémorisés : ' + has.join(', ') }) : null, el('div', { class: 'act' }, el('button', { text: 'Ajouter des composants (.mpr)', onclick: () => inp.click() }), has.length ? el('button', { text: 'Tout oublier', onclick: () => { comps = {}; saveComps(); load(cur.name, cur.text, { keep: true }); } }) : null, inp));
+    }
     out.push(el('h2', { text: 'Diamètres des outils' }));
     if (demoTools) out.push(el('p', { text: 'Outils fictifs de l\'exemple. Avec un vrai fichier, la table de la machine choisie est utilisée.' }));
     else {
@@ -70,7 +78,7 @@
     all.forEach(t => out.push(el('div', { class: 'f' + (used.has(t) && !(T[t] > 0) ? ' miss' : '') }, el('label', { for: 'd-' + t }, 'Outil ' + t, el('small', { text: used.has(t) ? (T[t] > 0 ? 'Utilisé dans ce fichier' : 'Diamètre à saisir (mm)') : 'Non utilisé ici' })), el('input', { id: 'd-' + t, type: 'number', step: 'any', min: '0', value: T[t] > 0 ? T[t] : '', onchange: e => { const v = num(e.target.value); if (v > 0) T[t] = v; else delete T[t]; if (!demoTools) save(); rebuild(true); } }))));
     if (!all.length) out.push(el('p', { text: 'Ce fichier donne lui-même les diamètres : rien à saisir.' }));
     if (!demoTools) { const c = el('button', { text: 'Copier la table', onclick: async () => { try { await navigator.clipboard.writeText(JSON.stringify({ machine: mem.prof, outils: T }, null, 1)); c.textContent = 'Table copiée'; } catch (e) { c.textContent = 'Copie refusée'; } setTimeout(() => c.textContent = 'Copier la table', 1600); } }); out.push(el('div', { class: 'act' }, c)); }
-    $('tool').replaceChildren(...out);
+    $('tool').replaceChildren(...out.filter(Boolean));
   }
   let codeFrom = 1; const LIM = 1200;
   function code() {
@@ -119,7 +127,7 @@
   const D = window.desktop;
   if (D) {
     $('watch').hidden = false; $('open').addEventListener('click', () => D.open());
-    D.onFile(f => loadBytes(f.name, f.data, f.reload));
+    D.onFile(f => { const near = {}; for (const k in f.near || {}) near[k] = decode(f.near[k]); loadBytes(f.name, f.data, f.reload, near); });
     $('watch').addEventListener('click', async e => { const on = e.currentTarget.getAttribute('aria-pressed') !== 'true', b = e.currentTarget; b.setAttribute('aria-pressed', await D.watch(on)); });
     D.onUpdate(u => { $('upd').hidden = false; $('updt').textContent = u.text; $('updb').hidden = !u.ready; if (u.hide) setTimeout(() => { $('upd').hidden = true; }, 4000); }); $('updb').addEventListener('click', () => D.install()); D.version().then(v => { document.querySelector('h1').title = 'Version ' + v; });
   } else $('open').addEventListener('click', () => $('pick').click());
