@@ -71,7 +71,7 @@
     // Contours -> éléments avec leurs points
     const contours = {};
     B.filter(b => b.t === 'contour').forEach(b => {
-      const c = { ko: '0', pts: {}, order: [] }; let cur = [0, 0, 0];
+      const c = { ko: '0', pts: {}, order: [], arc: {} }; let cur = [0, 0, 0];
       const E = b.els.map(e => ({ ...e })); if (new Set(E.map(e => e.i)).size < E.length) E.forEach((e, i) => { e.i = i; });   // PointLine écrit deux $E0 : woodWOP compte les éléments dans l'ordre
       const co = (e, k, d) => {
         const v = e.kv[k];
@@ -95,7 +95,7 @@
             if (e.kv.R !== undefined && e.kv.R !== '') ce = CNC.centerFromR(cur, q, co(e, 'R', 0), ccw, ds >= 2);
             else if (e.kv.I !== undefined || e.kv['.I'] !== undefined) ce = [co(e, 'I', cur[0]), co(e, 'J', cur[1])];
             if (!ce) throw new Error('arc $E' + e.i + ' sans rayon ni centre utilisable');
-            c.pts[e.i] = CNC.arc(cur, q, ce, ccw, true); cur = q;
+            c.pts[e.i] = CNC.arc(cur, q, ce, ccw, true); c.arc[e.i] = { r: Math.hypot(cur[0] - ce[0], cur[1] - ce[1]), ccw }; cur = q;
           } else if (e.type === 'KR' || e.type === 'KF') {
             const nx = E[i + 1], v = co(e, 'R', NaN), f = isFinite(v) ? v : co(e, 'F', co(e, 'L', NaN));
             const prev = i ? c.pts[E[i - 1].i] : null, before = i > 1 ? c.pts[E[i - 2].i].slice(-1)[0] : null;
@@ -109,7 +109,7 @@
                 const s = [cur[0] + u[0] / lu * d, cur[1] + u[1] / lu * d, cur[2]], t = [cur[0] + w[0] / lw * d, cur[1] + w[1] / lw * d, cur[2]];
                 prev[prev.length - 1] = s;
                 const ccw = -u[0] * w[1] + u[1] * w[0] > 0;
-                c.pts[e.i] = e.type === 'KR' ? CNC.arc(s, t, CNC.centerFromR(s, t, f, ccw, false), ccw) : [t]; cur = t;
+                if (e.type === 'KR') c.arc[e.i] = { r: f, ccw }; c.pts[e.i] = e.type === 'KR' ? CNC.arc(s, t, CNC.centerFromR(s, t, f, ccw, false), ccw) : [t]; cur = t;
               }
             }
           } else { note('Contour ' + b.id + ', $E' + e.i + ' : élément « ' + (e.type || '?') + ' » non lu', undefined, 'erreur'); c.pts[e.i] = [cur.slice()]; }
@@ -130,7 +130,7 @@
         for (let k = i + 1; k < c.order.length; k++) pts.push(...c.pts[c.order[k]]);
         for (let k = 1; k <= j; k++) pts.push(...c.pts[c.order[k]]);
       }
-      return { c, pts };
+      const els = i <= j ? c.order.slice(i + 1, j + 1) : [...c.order.slice(i + 1), ...c.order.slice(1, j + 1)]; return { c, pts, arcs: els.map(k => c.arc[k]).filter(Boolean) };
     };
 
     function component(b, o, op, oi) {
@@ -218,12 +218,13 @@
           op.info = 'sens ' + bm + ', prof. ' + ev(o.TI);
         } else if (b.id === 105 || b.id === 140) {
           op.kind = 'fraisage';
-          const { c, pts } = cut(o.EA, o.EE), M = frame(c.ko);
+          const { c, pts, arcs } = cut(o.EA, o.EE), M = frame(c.ko);
           if (!F.flat(M)) throw new Error('contour dans un plan incliné');
           const za = b.id === 140 ? o.ZM : o.ZA, rel = za === undefined || za === '' || String(za)[0] === '@', zv = rel ? ev(String(za || '@0').slice(1), 0) : ev(za);
           const rk = String(o.RK || 'NOWRK').toUpperCase(), s = /^(WRKL|WRK|1)$/.test(rk) ? 1 : /^(WRKR|2)$/.test(rk) ? -1 : 0, det = F.det2(M) < 0 ? -1 : 1;
+          const inn = s ? arcs.filter(a => a.ccw === (s > 0)).map(a => a.r) : [];   // arcs où la fraise passe à l'intérieur
           const local = pts.map(p => [p[0], p[1], rel ? p[2] + zv : zv]);
-          op.geo.push({ k: 'path', pts: local.map(p => F.pt(M, p)), comp: s * det, lead: b.id === 105 && s ? { a: String(o.MDA || '').slice(0, 3).toUpperCase(), e: String(o.MDE || '').slice(0, 3).toUpperCase() } : null });
+          op.geo.push({ k: 'path', pts: local.map(p => F.pt(M, p)), comp: s * det, rin: inn.length ? Math.min(...inn) : 0, lead: b.id === 105 && s ? { a: String(o.MDA || '').slice(0, 3).toUpperCase(), e: String(o.MDE || '').slice(0, 3).toUpperCase() } : null });
           op.info = (s ? 'correction ' + (s > 0 ? 'gauche' : 'droite') : 'sans correction') + ', contour ' + String(o.EA).split(':')[0]; op.extra = [c.line, c.end];
           if (b.id === 140) note('Fraisage vectoriel : simulé avec un outil vertical, l\'inclinaison éventuelle n\'est pas reproduite', oi);
           if (s && det < 0) note('Correction de rayon dans un repère en miroir : vérifier le côté de l\'outil dans woodWOP', oi);

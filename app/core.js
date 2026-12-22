@@ -164,7 +164,10 @@
   const FEED = { percage: 2.5, chant: 2.5, fraisage: 6, rainure: 8, poche: 4 };
   CNC.toolKey = op => op.tool ? String(op.tool) : op.geo[0] && op.geo[0].k === 'slit' ? 'Disque Clamex Ø' + op.geo[0].dia : op.geo[0] && op.geo[0].dia > 0 ? (op.kind === 'chant' ? 'Mèche de chant Ø' : 'Mèche Ø') + op.geo[0].dia : '';
   CNC.cutting = (op, params) => { const q = (params || {})[CNC.toolKey(op)] || {}, pick = (a, b, c) => a > 0 ? [a, 'fichier'] : b > 0 ? [b, 'table'] : [c, 'estimé']; const f = pick(op.feed, q.f, FEED[op.kind] || 5), r = pick(op.rpm, q.s, 0); return { feed: f[0], feedSrc: f[1], rpm: r[0], rpmSrc: r[1], len: q.l > 0 ? q.l : 0 }; };
+  /* Plus gros diamètre possible d'après les angles intérieurs et la largeur des poches. */
+  CNC.toolLimit = op => { let d = Infinity; op.geo.forEach(g => { if (g.k === 'path' && g.rin > 0) d = Math.min(d, 2 * g.rin); if (g.pocket) d = Math.min(d, g.pocket.l, g.pocket.b, g.pocket.rd > .5 ? 2 * g.pocket.rd : Infinity); }); return d; };
   CNC.build = function (job, tools, params) {
+    const lim = {}, limOf = op => { const k = op.tool; return k ? lim[k] : op.limit; }; job.ops.forEach(o => { o.limit = CNC.toolLimit(o); if (o.tool && !o.off) lim[o.tool] = Math.min(lim[o.tool] || Infinity, o.limit); });
     const S = job.stock, T = S.t, moves = [], checks = [], unknown = new Set(), noDia = new Map(), F = v => (Math.round(v * 100) / 100).toString().replace('.', ',');
     const say = (lvl, op, msg, p) => { const d = checks.find(c => c.op === op && c.base === msg); if (d) { d.n++; d.msg = msg + ' (×' + d.n + ')'; } else checks.push({ lvl, op, msg, base: msg, n: 1, p }); };
     job.notes.forEach(n => say(n.lvl || 'attention', n.op === undefined ? -1 : n.op, n.msg, n.p));
@@ -221,13 +224,19 @@
           const w = at(-R - SAFE); moves.push({ op: oi, k: 'move', u, a: at(g.depth - R), b: w, r: R, dur: .2, lead: true, note: 'dégagement' }); pos = w;
           if (g.p[2] - g.w / 2 < 1.5 || T - g.p[2] - g.w / 2 < 1.5) say('erreur', oi, 'La rainure Clamex déborde presque de l\'épaisseur du panneau', g.p);
         } else if (g.k === 'path') {
-          let d = diaOf(g); if (!d) { noTool = true; d = 10; }
+          let d = diaOf(g); if (!d) { noTool = true; d = limOf(op) < 1e3 ? limOf(op) : 10; }
           let pts = g.pts; g.d = d;
           if (g.comp) {
             const o = CNC.offset(pts, d / 2, g.comp); pts = o.pts;
-            if (o.bad) say('erreur', oi, 'Un angle ou un rayon intérieur est plus petit que l\'outil Ø' + F(d));
+            if (g.rin > 0 && d / 2 > g.rin + .02) say('erreur', oi, 'Rayon intérieur de ' + F(g.rin) + ' mm : il faut une fraise de Ø' + F(2 * g.rin) + ' au maximum, l\'outil ' + (op.tool || '') + ' fait Ø' + F(d));
+            else if (o.bad && CNC.offset(g.pts, d / 2 - .05, g.comp).bad) {
+              // Prolonge les deux bouts : si tout passe, seul un segment d'extrémité est trop court pour la correction de rayon
+              const Q = g.pts, n = Q.length, far = (a, b) => { const l = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1; return [a[0] + (a[0] - b[0]) / l * d, a[1] + (a[1] - b[1]) / l * d, a[2]]; }, len = Math.min(Math.hypot(Q[1][0] - Q[0][0], Q[1][1] - Q[0][1]), Math.hypot(Q[n - 1][0] - Q[n - 2][0], Q[n - 1][1] - Q[n - 2][1]));
+              if (len < d / 2 && !CNC.offset([far(Q[0], Q[1]), ...Q.slice(1, -1), far(Q[n - 1], Q[n - 2])], d / 2 - .05, g.comp).bad) say('attention', oi, 'Segment de ' + F(len) + ' mm plus court que le rayon de la fraise Ø' + F(d) + ' après un angle intérieur. Fraise de Ø' + F(2 * len) + ' au maximum pour être tranquille');
+              else say('erreur', oi, 'Un angle ou un passage intérieur est plus petit que l\'outil Ø' + F(d));
+            }
             if (g.lead) {                                  // entrée et sortie par le côté de l'outil, hors de la pièce finie
-              const R = d / 2 + 5, n = pts.length, U = (a, b) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; }, u = U(pts[0], pts[1]), v = U(pts[n - 2], pts[n - 1]);
+              const R = d / 2 + 5, n = pts.length, U = (a, b) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; }, N = g.pts.length, u = U(g.pts[0], g.pts[1]), v = U(g.pts[N - 2], g.pts[N - 1]);   // sens du contour programmé, pas du trajet décalé
               const arc = (p, w, m, dir) => { const nx = -w[1] * g.comp, ny = w[0] * g.comp, o = []; for (let k = 8; k > 0; k--) { const q = k * Math.PI / 16, t = m === 'TAN' ? R * Math.sin(q) : 0, h = m === 'TAN' ? R * (1 - Math.cos(q)) : R * k / 8; o.push([p[0] + nx * h + dir * w[0] * t, p[1] + ny * h + dir * w[1] * t, p[2]]); } return o; };
               const inn = /^(TAN|SEI)$/.test(g.lead.a) ? arc(pts[0], u, g.lead.a, -1) : [], out = /^(TAN|SEI)$/.test(g.lead.e) ? arc(pts[n - 1], v, g.lead.e, 1).reverse() : []; g.leadIn = inn.length; g.leadOut = out.length; pts = [...inn, ...pts, ...out];
             }
@@ -254,7 +263,7 @@
           const c = [0, 0]; g.poly.forEach(p => { c[0] += p[0] / g.poly.length; c[1] += p[1] / g.poly.length; });
           const face = g.face || 'top';
 const top = face === 'top' ? T : 0, ax = [0, 0, face === 'top' ? -1 : 1];
-          let d = g.pocket ? diaOf(op.tool ? {} : g) : g.dia || 4; if (g.pocket && !d) { noTool = true; d = Math.min(8, g.pocket.l, g.pocket.b); }
+          let d = g.pocket ? diaOf(op.tool ? {} : g) : g.dia || 4; if (g.pocket && !d) { noTool = true; d = limOf(op) < 1e3 ? limOf(op) : Math.min(8, g.pocket.l, g.pocket.b); }
           if (g.pocket) g.d = d; const run = g.pocket && CNC.pocket({ ...g.pocket, top, up: face === 'bottom', zm: Zm }, d);
           if (run) {                                       // poche : vrai parcours de fraise
             let at = null, pass = 0; back.top = [0, 0, top];
@@ -281,7 +290,10 @@ const top = face === 'top' ? T : 0, ax = [0, 0, face === 'top' ? -1 : 1];
       if (noTool) { const q = op.tool || '?', e = noDia.get(q); if (e) e.push(oi + 1); else noDia.set(q, [oi + 1]); }
       op.last = moves.length; op.cut = moves.findIndex((m, i) => i >= op.first && !m.lead);
     });
-    noDia.forEach((l, q) => say('attention', l[0] - 1, q === '?' ? 'Le programme ne donne pas d\'outil : woodWOP en choisit un. Fraise de Ø' + F((job.ops[l[0] - 1].geo[0] || {}).d || 0) + ' supposée (étape' + (l.length > 1 ? 's ' : ' ') + l.slice(0, 12).join(', ') + ')' : 'Diamètre de l\'outil ' + q + ' inconnu, valeur provisoire utilisée (étape' + (l.length > 1 ? 's ' : ' ') + l.slice(0, 12).join(', ') + (l.length > 12 ? '…' : '') + '). À saisir dans « Outils »'));
+    noDia.forEach((l, q) => {
+      const o = job.ops[l[0] - 1], m = limOf(o), d = F((o.geo[0] || {}).d || 0), steps = ' (étape' + (l.length > 1 ? 's ' : ' ') + l.slice(0, 12).join(', ') + (l.length > 12 ? '…' : '') + ')', g = o.geo[0] || {}, how = m < 1e3 ? (g.pocket ? 'Angles de rayon ' + F(g.pocket.rd) + ' et largeur ' + F(Math.min(g.pocket.l, g.pocket.b)) + ' mm' : 'Angles intérieurs de rayon ' + F(m / 2)) + ' : fraise de Ø' + F(m) + ' au maximum. Ø' + d + ' utilisé' : 'Rien dans le fichier ne permet de le déduire : Ø' + d + ' utilisé au hasard';
+      say('attention', l[0] - 1, (q === '?' ? 'Le programme ne donne pas d\'outil. ' : 'Diamètre de l\'outil ' + q + ' inconnu, à saisir. ') + how + steps);
+    });
     CNC.collide(job, moves, say, F, tools);
     let t = 0; moves.forEach(m => { m.t0 = t; t += m.dur; m.t1 = t; });
     job.ops.forEach(o => { o.t0 = o.cut >= 0 ? moves[o.cut].t0 : -1; o.time = o.last > o.first ? moves[o.last - 1].t1 - moves[o.first].t0 : 0; });
