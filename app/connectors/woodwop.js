@@ -9,7 +9,7 @@
   function blocks(text) {               // découpe en blocs, chacun avec sa ligne et ses paires clé/valeur
     const out = []; let cur = null, sub = null;
     text.split(/\r\n|\r|\n/).forEach((raw, i) => {
-      const s = raw.trim(), n = i + 1; let m;
+      const s = raw.trim().replace(/^<([0-9]+)$/, (t, k) => '<' + k + ' ' + String.fromCharCode(92)), n = i + 1; let m;   // PointLine écrit parfois <109 sans nom de macro
       if (!s) return;
       if ((m = s.match(/^\[(H|K|\d+)/i))) { cur = { t: m[1].toUpperCase() === 'H' ? 'head' : m[1].toUpperCase() === 'K' ? 'ko' : 'vars', line: n, kv: [], end: n }; out.push(cur); sub = null; return; }
       if ((m = s.match(/^\](\d+)/))) { cur = { t: 'contour', id: +m[1], line: n, els: [], kv: [], end: n }; out.push(cur); sub = null; return; }
