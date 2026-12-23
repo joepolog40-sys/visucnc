@@ -364,18 +364,19 @@ canvas:active {
   position: absolute;
   top: 56px;
   right: 12px;
-  width: 232px;
+  width: 268px;
   padding: 10px;
   background: var(--pan);
   border: 1px solid var(--edge);
   border-radius: 6px;
 }
-#mbox .seg button {
-  flex: 1;
+#modes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
 }
-#mbox .seg button[aria-pressed='true'] {
-  background: var(--pick);
-  color: var(--acc);
+#modes button {
+  padding: 4px 2px;
 }
 #mres:empty {
   display: none;
@@ -390,7 +391,8 @@ canvas:active {
 }
 #mres strong {
   text-align: right;
-  font-size: 22px;
+  font-size: 20px;
+  white-space: nowrap;
   font-weight: 600;
   line-height: 1.3;
 }
@@ -456,6 +458,20 @@ canvas:active {
 #ink .face {
   fill: color-mix(in srgb, var(--acc) 34%, transparent);
   stroke-width: 1;
+}
+#ink .ring {
+  fill: color-mix(in srgb, var(--acc) 22%, transparent);
+  stroke: var(--acc);
+  stroke-width: 2;
+}
+#ink .ring.thin {
+  fill: none;
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+#ink path.face {
+  stroke: var(--acc);
+  stroke-width: 2;
 }
 #ink .tag rect {
   fill: var(--pan);

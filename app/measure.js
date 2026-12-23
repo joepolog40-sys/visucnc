@@ -1,4 +1,4 @@
-/* VisuCNC — mesure rapide : entre deux points (angles, arêtes, centres de trous) ou entre deux plans.
+/* VisuCNC — mesures : 2 points, 2 plans, 3 points, cercle, surface et point.
    Les points accrochés sont calculés par intersection des plans exacts de la pièce, pas lus sur l'écran. */
 (function () {
   'use strict';
@@ -32,6 +32,17 @@
     const dir = unit(c);
     return { p: corner(a, b, plane(dir, p)), dir };
   }
+  /* Cercle passant par trois points : { c, r, n }, ou null s'ils sont alignés. */
+  function circle(a, b, c) {
+    const u = add(b, a, -1);
+    const v = add(c, a, -1);
+    const n = cross(u, v);
+    const k = 2 * dot(n, n);
+    if (k < 1e-9 * dot(u, u) * dot(v, v)) return null;
+    const mix = v.map((x, i) => x * dot(u, u) - u[i] * dot(v, v));
+    const w = cross(mix, n).map(x => x / k);
+    return { c: add(a, w, 1), r: Math.hypot(...w), n: unit(n) };
+  }
   const between = {
     points(a, b) {
       return { kind: 'points', value: dist(a.p, b.p), delta: gap(a.p, b.p) };
@@ -43,7 +54,27 @@
       const h = dot(a.n, b.p) - dot(a.n, a.p);
       const foot = add(a.p, a.n, h);
       return { kind: 'planes', value: Math.abs(h), foot, delta: gap(a.p, foot) };
-    }
+    },
+    /* Angle au deuxième point, et cercle qui passe par les trois. */
+    three(a, b, c) {
+      const [u, v] = [add(a.p, b.p, -1), add(c.p, b.p, -1)];
+      const sides = [Math.hypot(...u), Math.hypot(...v)];
+      if (Math.min(...sides) < 1e-6) return null;
+      const cos = Math.max(-1, Math.min(1, dot(u, v) / sides[0] / sides[1]));
+      return { kind: 'three', value: (Math.acos(cos) * 180) / Math.PI, sides, circle: circle(a.p, b.p, c.p) };
+    },
+    circle: a => ({ kind: 'circle', value: 2 * a.r }),
+    area: a => ({ kind: 'area', ...a.region }),
+    spot: () => ({ kind: 'spot', value: 0 })
+  };
+  /* Nombre de clics de chaque mesure, et ce qu'il faut viser. */
+  const MODES = {
+    points: ['Cliquer un angle, une arête ou un trou', 'Cliquer le deuxième point'],
+    planes: ['Cliquer une première face', 'Cliquer le deuxième plan'],
+    three: ['Cliquer le premier point', "Cliquer le sommet de l'angle", 'Cliquer le troisième point'],
+    circle: ['Cliquer un trou ou un arrondi'],
+    area: ['Cliquer une face plane'],
+    spot: ["Cliquer l'endroit à contrôler"]
   };
 
   /* Une paroi courbe est faite de facettes : le point doit tomber sur la facette elle-même. */
@@ -97,7 +128,18 @@
         if (hit && dist(eye, hit.p) < f - 0.5) continue; // le trou est caché par le bois devant
         const flush = hit && hit.kind < 2.5 && Math.abs(dot(add(hit.p, c, -1), u)) < 0.05;
         if (flush && dist(p, c) < 0.9 * m.r) continue; // du bois à la place du trou
-        if (!best || f < best.f) best = { f, p: c.slice(), label: 'Centre', dia: 2 * m.r, op: m.op, type: 'center' };
+        if (!best || f < best.f)
+          best = {
+            f,
+            p: c.slice(),
+            label: 'Centre',
+            dia: 2 * m.r,
+            r: m.r,
+            n: u,
+            deep: dist(m.a, m.b),
+            op: m.op,
+            type: 'center'
+          };
       }
       return best;
     }
@@ -209,6 +251,54 @@
       if (f) return f;
       return front && front.kind < 2.5 ? { p: front.p, type: 'free', label: 'Surface', op: front.op } : null;
     }
+    /* Trou ou arrondi sous le curseur : centre et rayon exacts. */
+    round(x, y, reach) {
+      const V = this.v;
+      const hits = V.probe(x, y).filter(h => h.px <= reach + 2);
+      const h = this.hole(x, y, hits[0] && hits[0].px < 1.5 ? hits[0] : null);
+      if (h) return h;
+      const seen = [];
+      let best = null;
+      const walls = V.walls();
+      // trace ronde de l'outil contre un bord droit : la paroi droite est au même endroit, ou plus loin dans le bois
+      const straight = (p, n, near) =>
+        walls.some(w => {
+          if (w.curved || w.move < 0 || dot(w.n, n) < 0.3 || p[2] < w.lo - 0.1 || p[2] > w.hi + 0.1) return false;
+          const ab = [w.b[0] - w.a[0], w.b[1] - w.a[1]];
+          const l = Math.hypot(...ab);
+          const t = ((p[0] - w.a[0]) * ab[0] + (p[1] - w.a[1]) * ab[1]) / l;
+          const out = w.n[0] * (p[0] - w.a[0]) + w.n[1] * (p[1] - w.a[1]);
+          return t > -0.02 && t < l + 0.02 && out > -0.01 && out < near;
+        });
+      for (const h of hits) {
+        if (h.kind > 2.5 || seen.some(o => same(o, h))) continue;
+        seen.push(h);
+        if (seen.length > 5) break;
+        const tol = this.size(h.p) * reach * 1.6;
+        let m = null;
+        for (const w of walls) {
+          if (!w.curved || h.p[2] < w.lo - tol || h.p[2] > w.hi + tol) continue;
+          const mid = [(w.a[0] + w.b[0]) / 2, (w.a[1] + w.b[1]) / 2];
+          const half = Math.hypot(w.a[0] - mid[0], w.a[1] - mid[1]);
+          if (Math.hypot(h.p[0] - mid[0], h.p[1] - mid[1]) > tol + half) continue;
+          const ab = [(w.b[0] - w.a[0]) / (2 * half), (w.b[1] - w.a[1]) / (2 * half)];
+          const s = (h.p[0] - mid[0]) * ab[0] + (h.p[1] - mid[1]) * ab[1];
+          const t = Math.max(-half, Math.min(half, s));
+          const p = [mid[0] + ab[0] * t, mid[1] + ab[1] * t, Math.max(w.lo, Math.min(w.hi, h.p[2]))];
+          const off = this.off(p, x, y);
+          if (off > reach || (best && off >= best.off)) continue;
+          m = m || V.matter(h.p, 2.5 * tol + 3);
+          const deep = 1.6 * m.cell;
+          const q = [p[0], p[1], Math.max(w.lo + 0.1, Math.min(w.hi - 0.1, p[2]))];
+          if (!m.wood(add(q, w.n, -deep)) || m.wood(add(q, w.n, deep))) continue;
+          if (straight(p, w.n, 2.2 * deep + 0.1)) continue;
+          const c = V.arc(w);
+          if (c && c.r > 0.2) best = { ...c, off, p: [c.c[0], c.c[1], w.hi], n: [0, 0, 1], op: w.op, type: 'center' };
+        }
+      }
+      if (best) Object.assign(best, { label: best.sweep > 359 ? 'Cercle' : 'Arrondi', dia: 2 * best.r });
+      return best;
+    }
     plane(x, y, reach) {
       const hits = this.v.probe(x, y).filter(h => h.px <= reach + 2);
       const front = hits[0] && hits[0].px < 1.5 ? hits[0] : null;
@@ -226,6 +316,9 @@
 
   /* ---------- Outil : clics, tracé et résultat ---------- */
   const sv = CNC.dom.svg;
+  const cm2 = v => CNC.fr(v / 100) + ' cm²';
+  const m2 = v => (v / 1e6).toFixed(4).replace('.', ',') + ' m²';
+  const surface = v => (v < 1e4 ? CNC.fr(v) + ' mm²' : v < 1e6 ? cm2(v) : m2(v));
   CNC.Measure = class {
     /* svg : calque au-dessus de la 3D. onChange : l'interface affiche this.hint et this.result. */
     constructor(viewer, svg, onChange) {
@@ -255,21 +348,14 @@
     }
     get hint() {
       if (this.miss) return this.miss;
+      const steps = MODES[this.mode];
       const n = this.picks.length;
-      if (this.mode === 'points')
-        return n === 1
-          ? 'Cliquer le deuxième point'
-          : n
-            ? 'Cliquer pour une nouvelle mesure'
-            : 'Cliquer un angle, une arête ou un trou';
-      return n === 1
-        ? 'Cliquer le deuxième plan'
-        : n
-          ? 'Cliquer pour une nouvelle mesure'
-          : 'Cliquer une première face';
+      return n < steps.length ? steps[n] : 'Cliquer pour une nouvelle mesure';
     }
     find(x, y, reach) {
-      return this.mode === 'points' ? this.snap.point(x, y, reach) : this.snap.plane(x, y, reach);
+      if (this.mode === 'circle') return this.snap.round(x, y, reach);
+      if (this.mode === 'planes' || this.mode === 'area') return this.snap.plane(x, y, reach);
+      return this.snap.point(x, y, reach);
     }
     move(x, y) {
       if (!this.on || this.wait) return;
@@ -287,14 +373,20 @@
     click(x, y, coarse) {
       const q = this.find(x, y, coarse ? 16 : 9);
       this.miss = !q
-        ? 'Rien à cet endroit : viser la pièce'
+        ? this.mode === 'circle'
+          ? "Pas de trou ni d'arrondi ici"
+          : 'Rien à cet endroit : viser la pièce'
         : q.type === 'curved'
           ? 'Surface courbe : choisir une face plane'
           : '';
+      if (!this.miss && this.mode === 'area' && !(q.region = CNC.region(this.v, q.p, q.n)))
+        this.miss = 'Contour de cette face introuvable';
       if (!this.miss) {
-        if (this.picks.length > 1) this.picks = [];
+        const need = MODES[this.mode].length;
+        if (this.picks.length >= need) this.picks = [];
+        if (this.mode === 'spot') q.wood = this.v.column(q.p);
         this.picks.push(q);
-        this.result = this.picks.length === 2 ? between[this.mode](...this.picks) : null;
+        this.result = this.picks.length === need ? between[this.mode](...this.picks) : null;
       }
       this.hover = null;
       this.paint();
@@ -361,14 +453,137 @@
       return L;
     }
     text(r) {
-      return CNC.fr(r.value) + (r.kind === 'angle' ? '°' : ' mm');
+      const f = CNC.fr;
+      if (r.kind === 'angle' || r.kind === 'three') return f(r.value) + '°';
+      if (r.kind === 'circle') return 'Ø' + f(r.value) + ' mm';
+      if (r.kind === 'area') return surface(r.value);
+      if (r.kind === 'spot') return 'X ' + f(this.picks[0].p[0]) + '  Y ' + f(this.picks[0].p[1]);
+      return f(r.value) + ' mm';
+    }
+    /* Résultat pour l'interface : titre, valeur principale, puis lignes [nom, valeur]. */
+    describe() {
+      const r = this.result;
+      const mm = v => CNC.fr(v) + ' mm';
+      const [a] = this.picks;
+      const xyz = p => ['X', 'Y', 'Z'].map((k, i) => [k, mm(p[i])]);
+      const T = this.v.job.stock.t;
+      const out = {
+        points: () => ['Direct', xyz(r.delta)],
+        planes: () => ['Direct', xyz(r.delta)],
+        angle: () => ['Angle', [["Écart à l'équerre", CNC.fr(r.square) + '°']]],
+        three: () => [
+          'Angle',
+          [
+            ['Côté 1', mm(r.sides[0])],
+            ['Côté 2', mm(r.sides[1])],
+            ...(r.circle
+              ? [
+                  ['Cercle par les 3', 'Ø' + mm(2 * r.circle.r)],
+                  ['Centre X', mm(r.circle.c[0])],
+                  ['Centre Y', mm(r.circle.c[1])],
+                  ['Centre Z', mm(r.circle.c[2])]
+                ]
+              : [['Cercle', 'points alignés']])
+          ]
+        ],
+        circle: () => {
+          const full = !(a.sweep < 359);
+          return [
+            'Diamètre',
+            [
+              ['Rayon', mm(a.r)],
+              ...(full
+                ? [
+                    ['Circonférence', mm(2 * Math.PI * a.r)],
+                    ['Aire du disque', surface(Math.PI * a.r ** 2)]
+                  ]
+                : a.sweep
+                  ? [
+                      ["Longueur de l'arc", mm((a.r * a.sweep * Math.PI) / 180)],
+                      ["Angle de l'arc", CNC.fr(a.sweep) + '°']
+                    ]
+                  : []),
+              ...(a.deep ? [['Profondeur', mm(a.deep)]] : []),
+              ['Centre X', mm(a.p[0])],
+              ['Centre Y', mm(a.p[1])],
+              ...(Math.abs(a.n[2]) < 0.5 ? [['Centre Z', mm(a.p[2])]] : [])
+            ]
+          ];
+        },
+        area: () => [
+          'Aire',
+          [
+            r.value < 1e6 ? ['En m²', m2(r.value)] : ['En cm²', cm2(r.value)],
+            [r.holes ? 'Contour extérieur' : 'Périmètre', mm(r.outer)],
+            ...(r.holes ? [['Contours intérieurs (' + r.holes + ')', mm(r.inner)]] : []),
+            [r.flat ? 'Encombrement X' : 'Longueur', mm(r.size[0])],
+            [r.flat ? 'Encombrement Y' : 'Hauteur', mm(r.size[1])]
+          ]
+        ],
+        spot: () => [
+          'Position',
+          [
+            ['X', mm(a.p[0])],
+            ['Y', mm(a.p[1])],
+            ['Z depuis le dessous', mm(a.p[2])],
+            ['Depuis le dessus', mm(T - a.p[2])],
+            ...(a.type === 'free' || a.type === 'center' ? [['Bois restant ici', a.wood ? mm(a.wood) : 'aucun']] : [])
+          ]
+        ]
+      }[r.kind]();
+      return { name: out[0], value: r.kind === 'spot' ? '' : this.text(r), rows: out[1] };
+    }
+    /* Cercle dessiné dans son plan. */
+    ring(q, cls) {
+      const u = unit(Math.abs(q.n[2]) > 0.7 ? cross(q.n, [1, 0, 0]) : cross(q.n, [0, 0, 1]));
+      const w = cross(q.n, u);
+      const P = Array.from({ length: 72 }, (_, i) => {
+        const a = (i * Math.PI) / 36;
+        return this.at(add(add(q.p, u, q.r * Math.cos(a)), w, q.r * Math.sin(a)));
+      });
+      return sv('polygon', { points: P.map(p => p.map(v => v.toFixed(1)).join(',')).join(' '), class: cls });
+    }
+    /* Tracé propre à la mesure : cercle, face, angle. */
+    figure() {
+      const r = this.result;
+      const [a, b, c] = this.picks;
+      const o = [];
+      const line = (p, q, cls) => {
+        const [s, t] = [this.at(p), this.at(q)];
+        o.push(sv('line', { x1: s[0], y1: s[1], x2: t[0], y2: t[1], class: cls }));
+      };
+      let at = a.p;
+      if (r.kind === 'circle') o.push(this.ring(a, 'ring'));
+      if (r.kind === 'three') {
+        line(b.p, a.p, 'dim');
+        line(b.p, c.p, 'dim');
+        if (r.circle) o.push(this.ring({ p: r.circle.c, r: r.circle.r, n: r.circle.n }, 'ring thin'));
+        at = b.p;
+      }
+      if (r.kind === 'area') {
+        const d = r.loops.map(
+          L =>
+            'M' +
+            L.map(p =>
+              this.at(p)
+                .map(v => v.toFixed(1))
+                .join(' ')
+            ).join('L') +
+            'Z'
+        );
+        o.push(sv('path', { d: d.join(''), class: 'face', 'fill-rule': 'evenodd' }));
+      } else this.picks.forEach(k => o.push(this.mark(k, 'pick')));
+      const [x, y] = this.at(at);
+      o.push(this.tag(x, y - 28, this.text(r), 'value'));
+      return o;
     }
     /* Redessine le calque ; appelé à chaque image de la 3D. */
     paint() {
       const o = [];
       if (this.on && this.v.last && this.v.job) {
         const [a, b] = this.picks;
-        if (this.result) {
+        if (this.result && !/^(points|planes|angle)$/.test(this.result.kind)) o.push(...this.figure());
+        else if (this.result) {
           const p = this.at(a.p);
           const end = this.result.foot || b.p;
           const q = this.at(end);
@@ -399,19 +614,29 @@
             for (let n = 0; n < 8 && tags.slice(0, i).some(hit); n++) t.y += 13;
           });
           tags.forEach(t => o.push(this.tag(t.x, t.y, t.text, t.cls)));
-        } else if (a) o.push(this.mark(a, 'pick'));
+        } else this.picks.forEach(k => o.push(this.mark(k, 'pick')));
         if (this.hover) {
           const h = this.hover;
           const [x, y] = this.at(h.p);
-          if (a && !b) {
-            const p = this.at(a.p);
+          const last = this.picks.at(-1);
+          if (last && !this.result) {
+            const p = this.at(last.p);
             o.push(sv('line', { x1: p[0], y1: p[1], x2: x, y2: y, class: 'ext' }));
           }
-          o.push(this.mark(h, 'hover'), this.tag(x, y - 26, h.label + (h.dia ? ' Ø' + CNC.fr(h.dia) : ''), 'name'));
+          if (this.mode === 'circle' && h.r) o.push(this.ring(h, 'ring'));
+          o.push(
+            this.mark(h, 'hover'),
+            this.tag(
+              x,
+              y - 26,
+              h.label + (h.dia ? (h.label === 'Arrondi' ? ' R' + CNC.fr(h.r) : ' Ø' + CNC.fr(h.dia)) : ''),
+              'name'
+            )
+          );
         }
       }
       this.svg.replaceChildren(...o);
     }
   };
-  CNC.measureMath = { corner, edge, plane, between };
+  CNC.measureMath = { corner, edge, plane, between, circle };
 })();

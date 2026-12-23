@@ -438,10 +438,9 @@
     $('mhint').textContent = m.hint;
     const out = [];
     if (r) {
-      out.push(el('span', { text: r.kind === 'angle' ? 'Angle' : 'Direct' }), el('strong', { text: m.text(r) }));
-      const line = (a, b) => out.push(el('span', { text: a }), el('b', { text: b }));
-      if (r.delta) ['X', 'Y', 'Z'].forEach((a, i) => line(a, fr(r.delta[i]) + ' mm'));
-      if (r.kind === 'angle') line("Écart à l'équerre", fr(r.square) + '°');
+      const d = m.describe();
+      out.push(el('span', { text: d.name }), el('strong', { text: d.value }));
+      for (const [a, b] of d.rows) out.push(el('span', { text: a }), el('b', { text: b }));
       const T = app.tools();
       const guess = m.picks.some(q => {
         const o = q.op >= 0 && app.cur.job.ops[q.op];
@@ -459,11 +458,22 @@
     $('view').classList.toggle('measuring', on);
     measure.setOn(on);
   }
+  const MODES = {
+    points: '2 points',
+    planes: '2 plans',
+    three: '3 points',
+    circle: 'Cercle',
+    area: 'Surface',
+    spot: 'Point'
+  };
   function measureMode(mode) {
-    $('mPts').setAttribute('aria-pressed', mode === 'points');
-    $('mPla').setAttribute('aria-pressed', mode === 'planes');
+    for (const b of $('modes').children) b.setAttribute('aria-pressed', b.dataset.mode === mode);
     measure.setMode(mode);
   }
+  for (const k in MODES)
+    $('modes').append(
+      el('button', { 'data-mode': k, 'aria-pressed': k === 'points', text: MODES[k], onclick: () => measureMode(k) })
+    );
   if (V) {
     const coarse = matchMedia('(pointer: coarse)');
     measure = new CNC.Measure(V, $('ink'), measured);
@@ -471,8 +481,6 @@
     V.onHover = (x, y) => measure.move(x, y);
     $('cv').addEventListener('pointerleave', () => measure.on && measure.leave());
     $('meas').addEventListener('click', () => measuring(!measure.on));
-    $('mPts').addEventListener('click', () => measureMode('points'));
-    $('mPla').addEventListener('click', () => measureMode('planes'));
   }
 
   /* ---------- Menus et affichage ---------- */

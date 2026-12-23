@@ -58,7 +58,18 @@ Non comparés : formes libres et rainures de chant.
 
 ## Mesurer
 
-Bouton **Mesurer** ou touche `M`. « 2 points » s'accroche aux angles, aux arêtes et aux centres de trous, et donne la distance et les écarts X, Y, Z. « 2 plans » donne la distance entre deux faces parallèles et ses écarts X, Y, Z, sinon l'angle. `Échap` efface, puis quitte. Les cotes sont calculées sur les plans exacts du programme ; celles qui dépendent d'un diamètre d'outil supposé sont signalées.
+Bouton **Mesurer** ou touche `M`.
+
+| Mesure | Donne |
+|---|---|
+| 2 points | Distance directe et écarts X, Y, Z |
+| 2 plans | Distance entre faces parallèles, sinon l'angle |
+| 3 points | Angle au deuxième point, côtés, et cercle passant par les trois |
+| Cercle | Diamètre, rayon, circonférence, aire, profondeur et centre d'un trou ; rayon et longueur d'arc d'un arrondi |
+| Surface | Aire, périmètre et encombrement d'une face plane, ouvertures déduites |
+| Point | Position et bois restant à cet endroit |
+
+`Échap` efface, puis quitte. Les cotes viennent des plans exacts du programme ; celles qui dépendent d'un diamètre d'outil supposé sont signalées. L'aire est juste à 0,3 % près, le périmètre à environ 1 mm.
 
 ## Organisation du code
 
@@ -69,7 +80,7 @@ Bouton **Mesurer** ou touche `M`. « 2 points » s'accroche aux angles, aux arê
 | `app/controls.js`, `app/advice.js` | Contrôles, et explication de chacun |
 | `app/step.js` | Lecture et comparaison du dessin STEP |
 | `app/viewer.js`, `app/shaders.js` | Vue 3D |
-| `app/measure.js` | Mesure et accrochage |
+| `app/measure.js`, `app/region.js` | Mesures et accrochage, aire d'une face |
 | `app/panels.js`, `app/ui.js`, `app/dom.js`, `app/style.css` | Interface |
 | `app/machines.js` | Tables d'outils fournies |
 | `desktop/` | Fenêtre Windows et mise à jour |

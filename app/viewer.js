@@ -379,8 +379,9 @@
         const lb = Math.hypot(bx, by);
         const turn = Math.abs(Math.atan2(ax * by - ay * bx, ax * bx + ay * by));
         if (turn < 0.004 || turn > 0.19) return;
-        if (la < 30) q.round = true;
-        if (lb < 30) m.round = true;
+        // les pas d'un arc se ressemblent ; un segment bien plus long que son voisin est une droite
+        if (la < 30 && la < 2.5 * lb) q.round = true;
+        if (lb < 30 && lb < 2.5 * la) m.round = true;
       });
       const w = [];
       this.wr = [];
@@ -1412,6 +1413,61 @@
         }
       }
       return L;
+    }
+    /* Arc auquel appartient une facette de paroi courbe : centre, rayon et ouverture en degrés. */
+    arc(w) {
+      const M = this.build.moves;
+      const m = M[w.move];
+      if (!m || m.k !== 'line') return null;
+      const way = [m.b[0] - m.a[0], m.b[1] - m.a[1]];
+      const l = Math.hypot(...way);
+      const side = l > 1e-6 && Math.abs(w.n[0] * way[0] + w.n[1] * way[1]) < 1e-4 * l;
+      const kin = q => q && q.k === 'line' && !q.lead && q.op === m.op && q.round;
+      const three = (p, q) => {
+        const g = CNC.measureMath.circle([p.a[0], p.a[1], 0], [q.a[0], q.a[1], 0], [q.b[0], q.b[1], 0]);
+        return g && { c: g.c, r: g.r };
+      };
+      const [prev, next] = [M[w.move - 1], M[w.move + 1]];
+      if (!side && !(kin(m) && kin(next))) return { c: m.b.slice(0, 2), r: m.r, sweep: 0 }; // arrondi laissé par l'outil lui-même
+      const T = [kin(prev) && three(prev, m), kin(next) && three(m, next)].filter(Boolean);
+      if (!T.length) return null;
+      // au raccord avec une droite, les deux voisins diffèrent : le vrai arc a le plus petit rayon
+      const g = T.sort((a, b) => a.r - b.r)[0];
+      const own = q => kin(q) && [q.a, q.b].every(p => Math.abs(Math.hypot(p[0] - g.c[0], p[1] - g.c[1]) - g.r) < 0.02);
+      let sweep = 0;
+      const turn = q => {
+        const [a, b] = [q.a, q.b].map(p => Math.atan2(p[1] - g.c[1], p[0] - g.c[0]));
+        return Math.abs(Math.atan2(Math.sin(b - a), Math.cos(b - a)));
+      };
+      let i = w.move;
+      let j = w.move + 1;
+      for (; own(M[i]); i--) sweep += turn(M[i]);
+      for (; own(M[j]); j++) sweep += turn(M[j]);
+      // arc entre deux droites tangentes : l'ouverture exacte est leur changement de direction
+      const [p, q] = [M[i], M[j]];
+      if (p && q && [p, q].every(k => k.k === 'line' && !k.lead && k.op === m.op)) {
+        const [a, b] = [p, q].map(k => Math.atan2(k.b[1] - k.a[1], k.b[0] - k.a[0]));
+        const exact = Math.abs(Math.atan2(Math.sin(b - a), Math.cos(b - a)));
+        if (Math.abs(exact - sweep) < 0.1) sweep = exact;
+      }
+      if (sweep < 0.05) return null; // deux petits segments presque alignés
+      // paroi vers l'extérieur du trajet, ou vers le centre
+      const mid = [(w.a[0] + w.b[0]) / 2 - g.c[0], (w.a[1] + w.b[1]) / 2 - g.c[1]];
+      const at = Math.hypot(...mid);
+      // trajet décalé depuis le contour : ses sommets sont un peu plus loin que le rayon vrai
+      const comp = this.job.ops[m.op].geo.some(k => k.comp);
+      const tool = comp ? m.r / Math.cos(turn(T.length > 1 || kin(prev) ? m : next) / 2) : m.r;
+      const r = Math.abs(at - g.r - m.r) < Math.abs(at - g.r + m.r) ? g.r + tool : g.r - tool;
+      return { c: g.c.slice(0, 2), r: Math.abs(r), sweep: Math.min(360, (sweep * 180) / Math.PI) };
+    }
+    /* Épaisseur de bois traversée par la verticale du point p. */
+    column(p) {
+      const { wood } = this.matter(p, 1);
+      const T = this.job.stock.t;
+      const N = 4000;
+      let n = 0;
+      for (let i = 0; i < N; i++) if (wood([p[0], p[1], ((i + 0.5) * T) / N])) n++;
+      return (n * T) / N;
     }
     /* Matière restante autour d'un point : renvoie une fonction (point) -> vrai s'il y a du bois. */
     matter(c, R) {

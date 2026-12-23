@@ -787,5 +787,10 @@ ok('mesure : plans, arêtes, angles et distances', () => {
   const g = between.planes({ p: [0, 0, 0], n: [Math.cos(q), 0, Math.sin(q)] }, { p: [0, 0, 19], n: [0, 0, 1] });
   near(g.value, 64.49, 'angle entre plans');
   near(g.square, 25.51, "écart à l'équerre");
+  const c = CNC.measureMath.circle([15, 20, 3], [10, 25, 3], [5, 20, 3]);
+  near(c.r, 5, 'rayon par trois points');
+  [10, 20, 3].forEach((v, i) => near(c.c[i], v, 'centre par trois points'));
+  assert.equal(CNC.measureMath.circle([0, 0, 0], [1, 1, 0], [2, 2, 0]), null, 'points alignés');
+  near(between.three({ p: [10, 0, 0] }, { p: [0, 0, 0] }, { p: [0, 7, 0] }).value, 90, 'angle à trois points');
 });
 console.log(n + ' tests réussis');
