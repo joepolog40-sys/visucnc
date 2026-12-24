@@ -1,4 +1,5 @@
-# Fabrique l'installateur Windows et publie la version. Les applications installées se mettent à jour seules.
+# Fabrique l'installateur Windows et le publie dans le dépôt public. Les applications installées se mettent à jour seules.
+# Le code reste ici, en privé.
 name: Publier une version
 on:
   workflow_dispatch:
@@ -9,6 +10,8 @@ on:
 permissions:
   contents: write
 concurrency: publier
+env:
+  DEPOT_PUBLIC: joepolog40-sys/visucnc
 jobs:
   windows:
     runs-on: windows-latest
@@ -17,13 +20,21 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ inputs.version }}
     steps:
+      - name: Clé et dépôt public
+        env:
+          JETON: ${{ secrets.PUBLICATION_JETON }}
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Publier depuis la branche main."; exit 1; }
+          [ "$GITHUB_REPOSITORY" != "$DEPOT_PUBLIC" ] || { echo "::error::Le code est encore à l'adresse publique : renommer d'abord ce dépôt."; exit 1; }
+          [ -n "$JETON" ] || { echo "::error::Le secret PUBLICATION_JETON manque : voir README.md."; exit 1; }
+          [ "$(gh api "repos/$DEPOT_PUBLIC" --jq .visibility)" = public ] || { echo "::error::Le dépôt $DEPOT_PUBLIC doit être public, sinon l'application installée ne voit pas ses mises à jour."; exit 1; }
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - name: Vérifier le numéro de version
         run: |
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Format attendu : 1.2.3"; exit 1; }
-          LAST=$(gh release view --json tagName --jq .tagName 2>/dev/null | sed 's/^v//' || true)
+          LAST=$({ git ls-remote --tags origin; git ls-remote --tags "https://github.com/$DEPOT_PUBLIC"; } | sed -nE 's|.*refs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$|\1|p' | sort -V | tail -1)
           if [ -n "$LAST" ]; then
             node -e 'const [a,b]=process.argv.slice(1).map(v=>v.split(".").map(Number));for(let i=0;i<3;i++){if(a[i]>b[i])process.exit(0);if(a[i]<b[i])break}process.exit(1)' "$VERSION" "$LAST" || { echo "::error::$VERSION doit être plus grand que $LAST"; exit 1; }
           fi
@@ -32,9 +43,15 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npm version "$VERSION" --no-git-tag-version --allow-same-version
       - name: Fabriquer l'installateur
-        run: npx electron-builder --win --publish never -c.publish.provider=github -c.publish.owner="$GITHUB_REPOSITORY_OWNER" -c.publish.repo="${GITHUB_REPOSITORY#*/}"
+        run: npx electron-builder --win --publish never -c.publish.provider=github -c.publish.owner="${DEPOT_PUBLIC%/*}" -c.publish.repo="${DEPOT_PUBLIC#*/}"
+      # Ce jeton ne donne accès qu'au dépôt public.
       - name: Publier
+        env:
+          GH_TOKEN: ${{ secrets.PUBLICATION_JETON }}
         run: |
-          git tag -f "v$VERSION" "$GITHUB_SHA"
-          git push -f origin "refs/tags/v$VERSION"
-          gh release create "v$VERSION" "dist/VisuCNC-Installation-$VERSION.exe" "dist/VisuCNC-Installation-$VERSION.exe.blockmap" dist/latest.yml --verify-tag --latest --title "VisuCNC $VERSION" --notes "Télécharger VisuCNC-Installation-$VERSION.exe et l'ouvrir. Les versions déjà installées se mettent à jour seules."
+          gh release create "v$VERSION" --repo "$DEPOT_PUBLIC" "dist/VisuCNC-Installation-$VERSION.exe" "dist/VisuCNC-Installation-$VERSION.exe.blockmap" dist/latest.yml --latest --title "VisuCNC $VERSION" --notes "Télécharger VisuCNC-Installation-$VERSION.exe et l'ouvrir. Les versions déjà installées se mettent à jour seules."
+      # En dernier : si la publication échoue, le même numéro reste utilisable.
+      - name: Marquer cette version dans le code
+        run: |
+          git tag "v$VERSION" "$GITHUB_SHA"
+          git push origin "refs/tags/v$VERSION"

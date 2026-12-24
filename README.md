@@ -4,7 +4,7 @@ Montre en 3D ce que contient un programme CNC **après** le post-processeur.
 
 ## Installer
 
-Dans **Releases**, télécharger `VisuCNC-Installation-….exe` et l'ouvrir. Une seule installation suffit : les versions suivantes arrivent toutes seules.
+Dans les [Releases de `visucnc`](https://github.com/joepolog40-sys/visucnc/releases/latest), télécharger `VisuCNC-Installation-….exe` et l'ouvrir. Une seule installation suffit : les versions suivantes arrivent toutes seules.
 
 L'installateur n'est pas signé : Windows SmartScreen affichera un avertissement au premier lancement. Le supprimer demande un certificat de signature de code (payant).
 
@@ -24,7 +24,11 @@ L'installateur n'est pas signé : Windows SmartScreen affichera un avertissement
 
 Les tests tournent d'abord ; s'ils échouent, rien n'est publié. L'application installée cherche une nouvelle version au démarrage puis toutes les 4 heures, la télécharge et l'installe à la fermeture. Pour revenir en arrière, remettre l'ancien code et publier un numéro plus grand.
 
-Le dépôt doit rester **public** : l'application lit ses mises à jour sans mot de passe. Le compte GitHub contrôle ce qui s'installe sur les PC : activer la double authentification.
+Le code est dans `visucnc-code`, **privé**. Le dépôt `visucnc`, **public**, ne contient que les installateurs. Ne jamais le renommer ni le rendre privé : les applications installées y lisent leurs mises à jour sans mot de passe.
+
+Le secret `PUBLICATION_JETON` (Settings → Secrets and variables → Actions) est un jeton GitHub « fine-grained » limité à `visucnc`, avec « Contents : Read and write ». Il expire au bout d'un an au plus : en créer un nouveau et remplacer le secret avant cette date. Sans lui, rien ne se publie, mais les applications installées continuent de marcher.
+
+Le compte GitHub contrôle ce qui s'installe sur les PC : activer la double authentification.
 
 ## Ajouter un connecteur
 
